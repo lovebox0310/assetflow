@@ -324,6 +324,16 @@ public class KisBalanceService {
      * 연금 상품코드(29 IRP · 22 개인연금) 여부 — 진단(previewPension)에서 TTTC2208R 대상인지 판별한다.
      * 잔고 동기화 경로는 29·22 를 다르게 다루므로 이 술어를 쓰지 않는다.
      */
+    /**
+     * 이 오류가 <b>구조적</b>인가 — 위탁계좌가 아닌 계좌(CMA·연금저축 등)라 조회 자체가 불가.
+     *
+     * <p>이슈 #59: 재시도로 해결되지 않으므로 자동 동기화에서 제외한다.
+     * 판정은 KIS 가 주는 문구로만 한다(계좌 유형을 우리가 알 수 없다).</p>
+     */
+    public static boolean isConsignmentOnlyFailure(String message) {
+        return KisErrorMessages.isConsignmentOnly(message);
+    }
+
     private static boolean isPensionAccount(String productCode) {
         return PENSION_PRODUCT_CODE.equals(productCode)
                 || PERSONAL_PENSION_PRODUCT_CODE.equals(productCode);

@@ -38,13 +38,14 @@ public class PostgresProviderSyncStatusLedger implements ProviderSyncStatusLedge
                 synced == null ? null : synced.toInstant(),
                 rs.getString("last_status"),
                 rs.getString("last_error"),
+                rs.getBoolean("permanent"),
                 updated == null ? null : updated.toInstant());
     }
 
     @Override
     public List<SyncStatus> all(long ignored) {
         return jdbc.query("""
-                SELECT provider, account_id, last_synced_at, last_status, last_error, updated_at
+                SELECT provider, account_id, last_synced_at, last_status, last_error, permanent, updated_at
                 FROM provider_sync_status
                 WHERE user_id = ?
                 """, PostgresProviderSyncStatusLedger::map, userId);
@@ -55,7 +56,7 @@ public class PostgresProviderSyncStatusLedger implements ProviderSyncStatusLedge
         Instant now = Instant.now();
         int updated = jdbc.update("""
                 UPDATE provider_sync_status
-                   SET last_synced_at = ?, last_status = 'ok', last_error = NULL, updated_at = ?
+                   SET last_synced_at = ?, last_status = 'ok', last_error = NULL, permanent = FALSE, updated_at = ?
                  WHERE user_id = ? AND provider = ? AND account_id IS NOT DISTINCT FROM ?
                 """, Timestamp.from(now), Timestamp.from(now), userId, provider, accountId);
         if (updated == 0) {
@@ -83,6 +84,25 @@ public class PostgresProviderSyncStatusLedger implements ProviderSyncStatusLedge
                     INSERT INTO provider_sync_status
                         (user_id, provider, account_id, last_status, last_error, updated_at)
                     VALUES (?, ?, ?, 'error', ?, ?)
+                    """, userId, provider, accountId, trimmed, Timestamp.from(now));
+        }
+    }
+
+    @Override
+    public void recordPermanent(long ignored, String provider, Long accountId, String message) {
+        Instant now = Instant.now();
+        String trimmed = message == null ? null
+                : message.length() > 500 ? message.substring(0, 500) : message;
+        int updated = jdbc.update("""
+                UPDATE provider_sync_status
+                   SET last_status = 'error', last_error = ?, permanent = TRUE, updated_at = ?
+                 WHERE user_id = ? AND provider = ? AND account_id IS NOT DISTINCT FROM ?
+                """, trimmed, Timestamp.from(now), userId, provider, accountId);
+        if (updated == 0) {
+            jdbc.update("""
+                    INSERT INTO provider_sync_status
+                        (user_id, provider, account_id, last_status, last_error, permanent, updated_at)
+                    VALUES (?, ?, ?, 'error', ?, TRUE, ?)
                     """, userId, provider, accountId, trimmed, Timestamp.from(now));
         }
     }

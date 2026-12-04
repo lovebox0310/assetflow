@@ -69,4 +69,16 @@ class KisErrorMessagesTest {
         assertThat(KisErrorMessages.describe("<html>Bad Gateway</html>")).isEmpty();
         assertThat(KisErrorMessages.describe(null)).isEmpty();
     }
+
+    @org.junit.jupiter.api.Test
+    void consignmentOnlyErrorExplainsWhatToDo() {
+        // 이슈 #59: CMA 계좌에서 KIS 가 주는 실제 문구.
+        String body = """
+                {"rt_cd":"1","msg_cd":"APBK1056","msg1":"위탁계좌인 경우만 조회가능합니다.   "}
+                """;
+        String described = KisErrorMessages.describe(body);
+        org.junit.jupiter.api.Assertions.assertTrue(described.contains("위탁계좌"), described);
+        org.junit.jupiter.api.Assertions.assertTrue(described.contains("CMA"), described);
+        org.junit.jupiter.api.Assertions.assertTrue(described.contains("직접 입력"), described);
+    }
 }

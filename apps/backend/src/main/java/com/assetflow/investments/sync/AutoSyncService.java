@@ -148,7 +148,12 @@ public class AutoSyncService {
             return new SyncOutcome(target.provider(), target.accountId(), true, null);
         } catch (RuntimeException e) {
             String message = e.getMessage() == null ? e.toString() : e.getMessage();
-            statuses.recordError(userId, target.provider(), target.accountId(), message);
+            if (isPermanentFailure(message)) {
+                // 재시도해도 성공하지 않는다 — 자동 동기화에서 빼고 사유를 남긴다.
+                statuses.recordPermanent(userId, target.provider(), target.accountId(), message);
+            } else {
+                statuses.recordError(userId, target.provider(), target.accountId(), message);
+            }
             return new SyncOutcome(target.provider(), target.accountId(), false, message);
         }
     }
@@ -156,11 +161,26 @@ public class AutoSyncService {
     private void addIfStale(List<Due> out, Map<String, ProviderSyncStatusLedger.SyncStatus> byKey,
                             String provider, Long accountId, String accountName) {
         ProviderSyncStatusLedger.SyncStatus s = byKey.get(key(provider, accountId));
+        // 이슈 #59: 구조적으로 조회 불가한 계좌(CMA 등)는 자동 대상에서 제외한다 —
+        // 매 10분마다 KIS 를 호출해 유량을 낭비한다. 수동 동기화는 계속 가능.
+        if (s != null && s.permanent()) {
+            return;
+        }
         if (isStale(s)) {
             out.add(new Due(provider, accountId, accountName,
                     s == null ? "unknown" : s.lastStatus(),
                     s == null ? null : s.lastSyncedAt(), true));
         }
+    }
+
+    /**
+     * 이 실패가 <b>구조적</b>인가(이슈 #59).
+     *
+     * <p>KIS 의 "위탁계좌인 경우만 조회가능합니다" 는 CMA·연금저축처럼 API 대상이 아닌 계좌에
+     * 대한 응답이다. 재시도로 해결되지 않으므로 자동 동기화에서 제외한다.</p>
+     */
+    static boolean isPermanentFailure(String message) {
+        return com.assetflow.investments.kis.KisBalanceService.isConsignmentOnlyFailure(message);
     }
 
     boolean isStale(ProviderSyncStatusLedger.SyncStatus s) {

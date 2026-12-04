@@ -576,9 +576,13 @@ CREATE TABLE IF NOT EXISTS provider_sync_status (
     last_status    VARCHAR(16) NOT NULL DEFAULT 'unknown'
                    CHECK (last_status IN ('ok', 'error', 'unknown')),
     last_error     VARCHAR(500),
+    /* 이슈 #59: 재시도해도 성공할 수 없는 실패(CMA 등 위탁계좌 아님).
+       자동 동기화 대상에서 제외하되, 수동 동기화는 계속 허용한다. */
+    permanent      BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_provider_sync UNIQUE (user_id, provider, account_id)
 );
+ALTER TABLE provider_sync_status ADD COLUMN IF NOT EXISTS permanent BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS ix_provider_sync_user ON provider_sync_status (user_id);
 
 -- ---------------------------------------------------------------------------

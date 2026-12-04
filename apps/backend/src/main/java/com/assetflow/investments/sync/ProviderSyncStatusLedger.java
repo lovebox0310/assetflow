@@ -12,7 +12,7 @@ import java.util.List;
 public interface ProviderSyncStatusLedger {
 
     record SyncStatus(String provider, Long accountId, Instant lastSyncedAt,
-                      String lastStatus, String lastError, Instant updatedAt) {}
+                      String lastStatus, String lastError, boolean permanent, Instant updatedAt) {}
 
     List<SyncStatus> all(long userId);
 
@@ -21,4 +21,12 @@ public interface ProviderSyncStatusLedger {
 
     /** 동기화 실패 — 사유를 남기고 상태를 error 로. 마지막 성공 시각은 유지한다. */
     void recordError(long userId, String provider, Long accountId, String message);
+
+    /**
+     * 재시도해도 성공할 수 없는 실패(이슈 #59 — CMA 처럼 위탁계좌가 아닌 계좌).
+     *
+     * <p>자동 동기화는 이 계좌를 건너뛴다. 수동 동기화는 계속 허용하며,
+     * 성공하면 {@link #recordOk} 가 플래그를 해제한다.</p>
+     */
+    void recordPermanent(long userId, String provider, Long accountId, String message);
 }

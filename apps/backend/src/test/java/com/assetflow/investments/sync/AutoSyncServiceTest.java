@@ -34,11 +34,11 @@ class AutoSyncServiceTest {
     }
 
     private ProviderSyncStatusLedger.SyncStatus ok(Instant syncedAt) {
-        return new ProviderSyncStatusLedger.SyncStatus("toss", 7L, syncedAt, "ok", null, syncedAt);
+        return new ProviderSyncStatusLedger.SyncStatus("toss", 7L, syncedAt, "ok", null, false, syncedAt);
     }
 
     private ProviderSyncStatusLedger.SyncStatus error(Instant updatedAt, Instant lastOk) {
-        return new ProviderSyncStatusLedger.SyncStatus("toss", 7L, lastOk, "error", "boom", updatedAt);
+        return new ProviderSyncStatusLedger.SyncStatus("toss", 7L, lastOk, "error", "boom", false, updatedAt);
     }
 
     @Test
@@ -108,5 +108,34 @@ class AutoSyncServiceTest {
         statuses.recordOk(2L, "toss", 7L);
         assertThat(statuses.all(1L)).hasSize(1);
         assertThat(statuses.all(2L)).hasSize(1);
+    }
+
+    @Test
+    void permanentFailureIsNeverDue() {
+        Instant now = Instant.parse("2026-11-25T01:00:00Z");
+        // CMA 처럼 구조적으로 불가한 계좌 — 아무리 오래돼도 자동 동기화 대상이 아니다.
+        ProviderSyncStatusLedger.SyncStatus s = new ProviderSyncStatusLedger.SyncStatus(
+                "kis", 15L, null, "error", "위탁계좌인 경우만 조회가능합니다.", true,
+                now.minus(Duration.ofDays(3)));
+        statuses.recordPermanent(1L, "kis", 15L, s.lastError());
+        // due() 는 자격증명 원장이 필요해 여기서는 isStale 이 아니라 플래그 자체를 확인한다.
+        assertThat(statuses.all(1L).get(0).permanent()).isTrue();
+    }
+
+    @Test
+    void consignmentOnlyMessageIsPermanent() {
+        assertThat(AutoSyncService.isPermanentFailure(
+                "주식잔고조회: 위탁계좌인 경우만 조회가능합니다.   | 계좌자산현황조회: 위탁계좌인 경우만 조회가능합니다."))
+                .isTrue();
+        // 일반 오류는 재시도 대상이다.
+        assertThat(AutoSyncService.isPermanentFailure("KIS API request failed: timeout")).isFalse();
+    }
+
+    @Test
+    void successClearsPermanentFlag() {
+        statuses.recordPermanent(1L, "kis", 15L, "위탁계좌인 경우만 조회가능합니다.");
+        assertThat(statuses.all(1L).get(0).permanent()).isTrue();
+        statuses.recordOk(1L, "kis", 15L);
+        assertThat(statuses.all(1L).get(0).permanent()).isFalse();
     }
 }

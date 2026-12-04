@@ -38,6 +38,26 @@ final class KisErrorMessages {
                     + "확인한 뒤 KIS 고객센터에 문의하세요."),
             Map.entry("OPSQ2000", "계좌번호(CANO)·상품코드가 이 앱키에 등록된 계좌와 다릅니다."));
 
+    /**
+     * 이슈 #59: KIS 가 위탁계좌가 아닌 계좌(CMA·연금저축 등)에 내는 문구.
+     * <p>이 경우는 <b>구조적으로 조회 불가</b>다 — 재시도해도 성공하지 않는다.</p>
+     */
+    static final String CONSIGNMENT_ONLY_HINT =
+            "이 계좌는 KIS Open API 로 조회할 수 없습니다(위탁계좌 전용). "
+                    + "CMA·연금저축 등은 자동 동기화가 지원되지 않으니 잔액·보유종목을 직접 입력하거나, "
+                    + "KIS 앱에서 계좌 유형·계좌번호를 확인하세요.";
+
+    /** 위탁계좌 전용 오류인지 — 자동 동기화 대상에서 제외하는 판정에도 쓴다. */
+    static boolean isConsignmentOnly(String message) {
+        if (message == null) {
+            return false;
+        }
+        String normalized = message.replaceAll("\\s+", " ").trim();
+        return normalized.contains("위탁계좌인 경우만")
+                || normalized.contains("위탁계좌만")
+                || normalized.contains("위탁 계좌인 경우만");
+    }
+
     private KisErrorMessages() {
     }
 
@@ -67,6 +87,10 @@ final class KisErrorMessages {
         String hint = HINTS.get(code);
         if (hint != null) {
             sb.append(" — ").append(hint);
+        } else if (isConsignmentOnly(reason)) {
+            // 이슈 #59: CMA·연금저축 등은 KIS Open API 대상이 아니다. 원문만 보여 주면
+            // 사용자가 무엇을 해야 할지 알 수 없어 같은 시도를 반복한다.
+            sb.append(" — ").append(CONSIGNMENT_ONLY_HINT);
         }
         return sb.toString();
     }

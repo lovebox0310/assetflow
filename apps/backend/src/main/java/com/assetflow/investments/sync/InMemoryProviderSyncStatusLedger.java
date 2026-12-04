@@ -35,7 +35,7 @@ public class InMemoryProviderSyncStatusLedger implements ProviderSyncStatusLedge
     public synchronized void recordOk(long userId, String provider, Long accountId) {
         Instant now = Instant.now();
         rows.computeIfAbsent(userId, k -> new LinkedHashMap<>())
-                .put(key(provider, accountId), new SyncStatus(provider, accountId, now, "ok", null, now));
+                .put(key(provider, accountId), new SyncStatus(provider, accountId, now, "ok", null, false, now));
     }
 
     @Override
@@ -45,6 +45,15 @@ public class InMemoryProviderSyncStatusLedger implements ProviderSyncStatusLedge
         SyncStatus prev = userRows.get(key(provider, accountId));
         // 마지막 성공 시각은 유지한다 — 재시도 판단에 쓴다.
         userRows.put(key(provider, accountId), new SyncStatus(provider, accountId,
-                prev == null ? null : prev.lastSyncedAt(), "error", message, now));
+                prev == null ? null : prev.lastSyncedAt(), "error", message, false, now));
+    }
+
+    @Override
+    public synchronized void recordPermanent(long userId, String provider, Long accountId, String message) {
+        Instant now = Instant.now();
+        Map<String, SyncStatus> userRows = rows.computeIfAbsent(userId, k -> new LinkedHashMap<>());
+        SyncStatus prev = userRows.get(key(provider, accountId));
+        userRows.put(key(provider, accountId), new SyncStatus(provider, accountId,
+                prev == null ? null : prev.lastSyncedAt(), "error", message, true, now));
     }
 }
