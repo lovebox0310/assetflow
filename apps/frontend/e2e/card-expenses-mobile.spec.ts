@@ -663,6 +663,8 @@ test.describe("카드내역 터치 타깃 44", () => {
   test("대상 6종 높이 ≥44 — 320/375/390/430/768 (#34 C-04~C-08, C-14)", async ({ page }) => {
     for (const width of TOUCH_VIEWPORTS) {
       await openCardExpenses(page, width, 1000);
+      // 등록 후에는 자격증명 입력칸이 접혀 있다 — 비밀번호 토글을 재려면 먼저 펼친다.
+      await page.getByRole("button", { name: "이메일·비밀번호 변경" }).click();
       // 비밀번호 토글은 값이 있을 때만, clear 는 입력값이 있을 때만 렌더된다.
       await page.locator('input[placeholder="abcd efgh ijkl mnop"]').fill("abcd");
       await page.locator('input[aria-label="미분류 가맹점 검색"]').fill("한");
