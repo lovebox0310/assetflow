@@ -20,11 +20,18 @@ const COMPANIES = [
   { value: COMPANY_SAMSUNG, label: "삼성카드" },
 ];
 
+/** 접힌 비밀번호 입력칸의 id — 토글 버튼의 aria-controls 대상. */
+const CREDENTIAL_FIELDS_ID = "card-email-import-credentials";
+
 /**
  * §63/§68 카드 이메일 명세서 자동 수집 설정 섹션.
  *
  * 카드사마다 발신자·명세서 형식이 다르지만 Gmail 계정과 보안메일 비밀번호는
  * 공유할 수 있어, 카드사를 바꾸면 해당 카드사의 설정을 따로 불러온다.
+ *
+ * 최초 등록에만 필요한 자격증명(주소·비밀번호 2개)은 등록 후에는 접어 두고,
+ * "이메일·비밀번호 변경"을 눌렀을 때만 펼친다. GET 응답에는 비밀번호가 없으므로
+ * 저장 여부는 "저장됨"으로만 표시한다.
  */
 export function CardEmailImportSettingsSection() {
   const [cardCompany, setCardCompany] = useState<string>(COMPANY_HYUNDAI);
@@ -33,10 +40,13 @@ export function CardEmailImportSettingsSection() {
   const [errorText, setErrorText] = useState("");
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const [editingCredentials, setEditingCredentials] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [form] = Form.useForm<CardEmailImportSettingsInput>();
 
   const companyLabel = cardCompany === COMPANY_SAMSUNG ? "삼성카드" : "현대카드";
+  const hasSavedSettings = settings !== null;
+  const collapsed = hasSavedSettings && !editingCredentials;
 
   const emptyForm = useCallback(() => {
     form.resetFields();
@@ -85,15 +95,26 @@ export function CardEmailImportSettingsSection() {
   const handleCompanyChange = (value: string) => {
     setCardCompany(value);
     setSettings(null);
+    setEditingCredentials(false);
   };
 
   const handleSave = async () => {
-    const values = await form.validateFields();
+    const raw = await form.validateFields();
+    // 접힌 상태에서는 비밀번호 Form.Item 이 언마운트되어 키가 빠질 수 있다.
+    // 빈 문자열로 채우면 백엔드가 기존 암호문을 유지한다(컨트롤러 계약).
+    const values: CardEmailImportSettingsInput = {
+      enabled: raw.enabled ?? false,
+      emailProvider: raw.emailProvider ?? "gmail",
+      emailAddress: raw.emailAddress,
+      emailPassword: raw.emailPassword ?? "",
+      vestmailPassword: raw.vestmailPassword ?? "",
+    };
     setSaving(true);
     setMessage(null);
     try {
       const saved = await saveCardEmailImportSettings(cardCompany, values);
       setSettings(saved);
+      setEditingCredentials(false);
       setMessage({ type: "success", text: `${companyLabel} 자동 수집 설정을 저장했습니다.` });
       form.setFieldsValue({ emailPassword: "", vestmailPassword: "" });
     } catch (e: unknown) {
@@ -109,6 +130,7 @@ export function CardEmailImportSettingsSection() {
     try {
       await deleteCardEmailImportSettings(cardCompany);
       setSettings(null);
+      setEditingCredentials(false);
       emptyForm();
       setMessage({ type: "success", text: "자동 수집 설정을 삭제했습니다." });
     } catch (e: unknown) {
@@ -116,6 +138,23 @@ export function CardEmailImportSettingsSection() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleCancelCredentialEdit = () => {
+    form.setFieldsValue({
+      emailAddress: settings?.emailAddress ?? "",
+      emailPassword: "",
+      vestmailPassword: "",
+    });
+    setEditingCredentials(false);
+  };
+
+  const handleToggleCredentialEdit = () => {
+    if (editingCredentials) {
+      handleCancelCredentialEdit();
+      return;
+    }
+    setEditingCredentials(true);
   };
 
   const handleRun = async () => {
@@ -178,37 +217,87 @@ export function CardEmailImportSettingsSection() {
               { required: true, message: "Gmail 주소를 입력하세요" },
               { type: "email", message: "올바른 이메일 주소를 입력하세요" },
             ]}
-          >
-            <Input placeholder="example@gmail.com" autoComplete="email" />
-          </Form.Item>
-
-          <Form.Item
-            name="emailPassword"
-            label="Gmail 앱 비밀번호"
-            rules={[{ required: !settings, message: "Gmail 앱 비밀번호를 입력하세요" }]}
             extra={
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                Google 계정 보안 → 2단계 인증 → 앱 비밀번호에서 발급한 16자리 비밀번호를 입력하세요.
-                설정이 이미 저장된 상태에서 비밀번호를 바꾸지 않으려면 비워두세요.
-              </Typography.Text>
+              collapsed ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  주소나 비밀번호를 바꾸려면 아래 「이메일·비밀번호 변경」을 누르세요.
+                </Typography.Text>
+              ) : hasSavedSettings ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  Gmail 주소를 바꾸면 새 계정의 앱 비밀번호도 함께 입력하세요.
+                </Typography.Text>
+              ) : undefined
             }
           >
-            <Input.Password placeholder="abcd efgh ijkl mnop" autoComplete="new-password" />
+            <Input
+              placeholder="example@gmail.com"
+              autoComplete="email"
+              readOnly={collapsed}
+              variant={collapsed ? "borderless" : "outlined"}
+            />
           </Form.Item>
 
-          <Form.Item
-            name="vestmailPassword"
-            label={`${companyLabel} 명세서 비밀번호`}
-            rules={[{ required: !settings, message: "명세서 비밀번호를 입력하세요" }]}
-            extra={
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                보안메일을 열 때 사용하는 비밀번호(생년월일 6자리 또는 사업자등록번호 뒤 7자리)입니다.
-                설정이 이미 저장된 상태에서 바꾸지 않으려면 비워두세요.
+          {hasSavedSettings && !editingCredentials && (
+            <div style={{ marginBottom: 4 }}>
+              <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+                Gmail 앱 비밀번호: 저장됨
               </Typography.Text>
-            }
-          >
-            <Input.Password placeholder="생년월일 6자리" autoComplete="new-password" />
-          </Form.Item>
+              <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+                {companyLabel} 명세서 비밀번호: 저장됨
+              </Typography.Text>
+            </div>
+          )}
+
+          {hasSavedSettings && (
+            <div style={{ marginBottom: 12 }}>
+              <Button
+                type="link"
+                className="af-tap-sm"
+                style={{ paddingInline: 0 }}
+                aria-expanded={editingCredentials}
+                aria-controls={CREDENTIAL_FIELDS_ID}
+                onClick={handleToggleCredentialEdit}
+              >
+                {editingCredentials ? "변경 취소" : "이메일·비밀번호 변경"}
+              </Button>
+            </div>
+          )}
+
+          <div id={CREDENTIAL_FIELDS_ID}>
+            {(!hasSavedSettings || editingCredentials) && (
+              <>
+                <Form.Item
+                  name="emailPassword"
+                  label="Gmail 앱 비밀번호"
+                  preserve={false}
+                  rules={[{ required: !hasSavedSettings, message: "Gmail 앱 비밀번호를 입력하세요" }]}
+                  extra={
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      Google 계정 보안 → 2단계 인증 → 앱 비밀번호에서 발급한 16자리 비밀번호를 입력하세요.
+                      {hasSavedSettings ? " 바꾸지 않으려면 비워두세요." : ""}
+                    </Typography.Text>
+                  }
+                >
+                  <Input.Password placeholder="abcd efgh ijkl mnop" autoComplete="new-password" />
+                </Form.Item>
+
+                <Form.Item
+                  name="vestmailPassword"
+                  label={`${companyLabel} 명세서 비밀번호`}
+                  preserve={false}
+                  rules={[{ required: !hasSavedSettings, message: "명세서 비밀번호를 입력하세요" }]}
+                  extra={
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      보안메일을 열 때 사용하는 비밀번호(생년월일 6자리 또는 사업자등록번호 뒤 7자리)입니다.
+                      {hasSavedSettings ? " 바꾸지 않으려면 비워두세요." : ""}
+                    </Typography.Text>
+                  }
+                >
+                  <Input.Password placeholder="생년월일 6자리" autoComplete="new-password" />
+                </Form.Item>
+              </>
+            )}
+          </div>
 
           {settings?.lastImportStatus && (
             <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
