@@ -8,6 +8,7 @@ import jakarta.mail.Part;
 import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.search.FromStringTerm;
+import jakarta.mail.search.OrTerm;
 import jakarta.mail.search.SearchTerm;
 import org.springframework.stereotype.Component;
 
@@ -44,7 +45,15 @@ public class GmailImapAttachmentDownloader implements CardEmailAttachmentDownloa
             Folder inbox = store.getFolder("INBOX");
             inbox.open(Folder.READ_ONLY);
 
-            SearchTerm term = new FromStringTerm(criteria.sender());
+            // 발신자 조건은 '|' 로 여러 개를 받을 수 있다(구·신 형식 동시 지원).
+            String[] senders = criteria.sender().split("\\|");
+            SearchTerm term = new FromStringTerm(senders[0].trim());
+            for (int i = 1; i < senders.length; i++) {
+                String sender = senders[i].trim();
+                if (!sender.isEmpty()) {
+                    term = new OrTerm(term, new FromStringTerm(sender));
+                }
+            }
             Message[] messages = inbox.search(term);
 
             List<Message> sorted = new ArrayList<>();

@@ -20,7 +20,11 @@ public interface CardEmailAttachmentDownloader {
                         String attachmentExtension, String outputFileName) {
 
         public static MailCriteria hyundai() {
-            return new MailCriteria("webmaster@hcs.com", "개인카드명세서",
+            // 2026-12부터 현대카드가 발신자/제목을 바꿨다:
+            //   구: webmaster@hcs.com / "개인카드명세서 상세내역 메일 전송"
+            //   신: admin@hyundaicard.com / "[현대카드] ... 이메일 명세서 입니다."
+            // 두 형식을 모두 잡도록 발신자는 '|' 구분, 제목은 공통 키워드로 완화한다.
+            return new MailCriteria("webmaster@hcs.com|hyundaicard.com", "명세서",
                     "hyundaicard", ".html", "hyundaicard.html");
         }
 
