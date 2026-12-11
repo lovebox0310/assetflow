@@ -3,6 +3,7 @@ import {
   Bar,
   CartesianGrid,
   ComposedChart,
+  LabelList,
   Line,
   ResponsiveContainer,
   Tooltip,
@@ -85,7 +86,7 @@ export function CardCompanyChart({ groups, from, to }: CardCompanyChartProps) {
           style={{ width: "100%", height: 320 }}
         >
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} accessibilityLayer={false}>
+            <ComposedChart data={points} margin={{ top: wideTicks ? 28 : 24, right: 8, bottom: 0, left: 0 }} accessibilityLayer={false}>
               <CartesianGrid stroke="var(--af-border)" strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="month"
@@ -155,7 +156,22 @@ export function CardCompanyChart({ groups, from, to }: CardCompanyChartProps) {
                 dot={{ r: 3 }}
                 activeDot={{ r: 5 }}
                 isAnimationActive={false}
-              />
+              >
+                {/* 막대 위에 월 합산값을 적는다 — 꺾은선만으로는 금액을 읽을 수 없다.
+                    좁은 폭은 축약형(325.4만)으로, 넓은 폭은 정확 금액으로 표시한다. */}
+                <LabelList
+                  dataKey={CARD_TOTAL_KEY}
+                  position="top"
+                  offset={8}
+                  formatter={(value) => (wideTicks ? formatKrwExact(Number(value)) : formatKrwAbbr(Number(value)))}
+                  fill="var(--af-muted-foreground)"
+                  fontSize={wideTicks ? 11 : 10}
+                  /* 꺾은선이 글자를 가로지르지 않도록 카드 배경색 외곽선을 깐다. */
+                  stroke="var(--af-card)"
+                  strokeWidth={3}
+                  style={{ paintOrder: "stroke" }}
+                />
+              </Line>
             </ComposedChart>
           </ResponsiveContainer>
         </div>
