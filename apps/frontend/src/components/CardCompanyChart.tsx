@@ -52,7 +52,6 @@ export function CardCompanyChart({ groups, from, to }: CardCompanyChartProps) {
   }
 
   const { companyOrder, points, total, selfTotal, familyTotal } = cardChartSeries(groups, months);
-  const summary = `총 ${formatKrwExact(total)}, 본인 ${formatKrwExact(selfTotal)}, 가족 ${formatKrwExact(familyTotal)}`;
 
   /**
    * 좁은 폭의 눈금은 **개월 수**로 정한다(하드코딩 금지 — 조회 범위를 바꿀 수 있다).
@@ -67,13 +66,22 @@ export function CardCompanyChart({ groups, from, to }: CardCompanyChartProps) {
 
   return (
     <div style={{ width: "100%" }}>
+      {/* 조회 범위 합계 — 차트만으로는 범위 전체 금액을 읽을 수 없어 텍스트로 둔다.
+          같은 숫자를 두 번 낭독하지 않도록 차트 이름(aria-label)에서는 뺐다. */}
+      <div style={{ marginBottom: 12, fontSize: 13, lineHeight: 1.6 }}>
+        <span style={{ color: "var(--af-muted-foreground)" }}>조회 범위 합계</span>{" "}
+        <strong style={{ fontVariantNumeric: "tabular-nums" }}>총 {formatKrwExact(total)}</strong>
+        <span style={{ color: "var(--af-muted-foreground)" }}>
+          {" · "}본인 {formatKrwExact(selfTotal)} · 가족 {formatKrwExact(familyTotal)}
+        </span>
+      </div>
       <figure style={{ margin: 0 }}>
         {/* A-07 후속: 캡션 요소를 두지 않는다. figcaption 은 aria-hidden 이어도
             HTML-AAM 이 figure 의 이름으로 쓰기 때문에 같은 요약이 두 번 노출된다
             (실측 ariaSnapshot). 이름은 아래 차트 래퍼(role="img")가 단독으로 갖는다. */}
         <div
           role="img"
-          aria-label={`카드별 본인·가족 사용 내역 — 월별 합계 선, ${summary}`}
+          aria-label="카드별 본인·가족 사용 내역 — 월별 합계 선"
           style={{ width: "100%", height: 320 }}
         >
           <ResponsiveContainer width="100%" height="100%">

@@ -433,12 +433,24 @@ describe("DashboardPage FE-BE 연동 (Issue 7)", () => {
     render(<DashboardPage onLogout={() => {}} />);
 
     await screen.findByRole("heading", { name: "카드별 본인·가족 사용 내역" });
-    // 차트 영역의 aria-label에 총액/본인/가족이 포함된다
+    // 차트 영역은 이름만 갖는다 — 합계는 아래 화면 텍스트가 읽는다(중복 낭독 방지).
     expect(screen.getByRole("img", { name: /카드별 본인·가족 사용 내역/ })).toBeDefined();
     // 범례에 카드사·관계 조합이 노출된다(형식: "현대카드 · 본인")
     expect(screen.getByText((content) => content.includes("현대카드") && content.includes("본인"))).toBeDefined();
     expect(screen.getByText((content) => content.includes("현대카드") && content.includes("가족"))).toBeDefined();
     expect(screen.getByText((content) => content.includes("삼성카드") && content.includes("본인"))).toBeDefined();
+  });
+
+  it("카드 조회 범위의 합계를 화면에 보여 준다 (§136 후속)", async () => {
+    stubFetch(route);
+    render(<DashboardPage onLogout={() => {}} />);
+
+    const label = await screen.findByText("조회 범위 합계");
+    // 100,000(현대 본인) + 80,000(현대 가족) + 50,000(삼성 본인)
+    const line = label.parentElement as HTMLElement;
+    expect(line.textContent).toContain("총 230,000원");
+    expect(line.textContent).toContain("본인 150,000원");
+    expect(line.textContent).toContain("가족 80,000원");
   });
 
 });
