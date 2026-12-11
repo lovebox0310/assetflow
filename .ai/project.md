@@ -6576,31 +6576,39 @@ footer 위치·순서** 처럼 조건과 무관하게 참인 성질로 쓴다.
   `PostgresCardStatementLedgerTest` skip 0. 가드로 거부된 저장은
   `card statement skipped — billing exists for the same period (company=…, period=…)` 로 남는다.
 
-## 136) 카드사별 사용금액을 명세서 중심 단일 데이터로 (2026-12-11)
+## 136) 카드사별 사용금액을 서버가 합쳐 단일 데이터로 (2026-12-11)
 
 - **증상/불편**: 카드내역 표가 같은 데이터를 두 기준(달력 월 승인일 합계 / 명세서 이용기간 총액)으로
   나란히 보여 주고 "차이"를 계산했다. 실제 차이는 대부분 **기간 어긋남**이라 데이터가 틀린 것처럼 읽혔다.
   (예: 청구서 기간이 11-04~12-03 인데 승인일 비교는 11-01~11-30)
-- **결정**: 명세서는 하나의 데이터다. 청구액을 대표로 두고, **같은 기간** 거래를 그 아래 붙인다.
-  달력 월 집계(지출 추이·대시보드)는 그대로 둔다 — 화면 표시만 통합(B안 미적용).
-- **변경 (`CardExpensesPage`)**
-  - 상단 대표 값: 카드사 금액을 **모두 합친 하나의 숫자**(24px). 라벨은 전부 명세서면
+- **결정**: 명세서는 하나의 데이터다. 청구액을 대표로 두고 **같은 기간** 거래를 그 아래 붙인다.
+  기간·명세서 매칭과 합산은 **서버**가 한다(A안: 프론트가 월별 행을 추가 조회해 병합 → B안으로 변경).
+  달력 월 집계(지출 추이·대시보드)는 그대로 둔다.
+- **백엔드 (신규)**
+  - `GET /api/v1/assets/card-usage?month=YYYY-MM` — `CardUsageController` + `CardUsageService`.
+  - 응답: `totals{amount, billingTotal, reflectedTotal, pendingTotal, source}`,
+    `companies[]{cardCompany, source, amount, statement|null, reflectedCount, reflectedGross,
+    pending|null, lastApprovedAt, recentStatement|null}`.
+  - 규칙: `kind='billing'` + `usage_month=month` 명세서를 카드사별 1건(최신 기간) 선택 →
+    같은 카드사 행 중 `approved_at ∈ [periodStart, periodEnd]` 합산(`row_key` 1회) →
+    `pending = totalAmount − reflectedGross`. 명세서가 없으면 그 달 승인일 합계·`pending=null`.
+  - 출처 판정은 `MonthlyExpenseTotals.cardSourceOf`·`companyKey` 를 공개해 **같은 규칙을 재사용**한다
+    (대시보드·지출 스냅샷과 숫자가 어긋나지 않게).
+  - 조회 2회: 명세서 1회(최근 3개월 — 참고용 `recentStatement`), 대상 기간 행 1회
+    (`CardImportLedger.inRange(from,to)` 신규). 카드사별 재조회 없음(N+1 없음).
+- **프론트 (`CardExpensesPage`)**
+  - 응답 하나만 받아 상단 대표 숫자와 5열 표를 그린다. 명세서 조회·추가 월 조회 effect,
+    클라이언트 병합·중복 제거 코드를 삭제했다. 로딩/실패는 카드 안에서 문구+재시도로 처리.
+  - 상단 대표 값: 카드사 금액을 모두 합친 하나의 숫자(24px). 라벨은 전부 명세서면
     `이번 달 카드 청구액`, 일부만 명세서면 `이번 달 카드 사용액 (일부 추정)`, 없으면
-    `이번 달 카드 사용액 (승인일 기준)`. 전부 명세서인 달은 그 아래
-    `거래 반영 … · 미수집 …` 한 줄을 붙인다.
-  - 표 열: `카드사 / 금액 / 이용기간 / 거래 반영 / 미수집`.
-    - `금액` = 청구액(billing). 이 달 명세서가 없으면 승인일 합계 + `승인일 기준` 표기(추정 배지 유지).
-    - `거래 반영` = 명세서 이용기간 안의 거래 행 합계(건수 병기).
-    - `미수집` = 청구액 − 거래 반영. 할부·취소·연회비가 섞일 수 있음을 문구로 밝힌다.
-  - 하단 합계: `카드 청구액 (명세서)` 아래 `└ 거래 반영 (같은 기간)` · `└ 미수집` 2줄. 혼합 달은 `(일부)`.
-  - 기존 `승인일 기준 / 명세서 금액 / 차이 (기간 차이)` 열과 `cardGrossTotal` 계산을 제거했다.
+    `이번 달 카드 사용액 (승인일 기준)`. 청구액이 있으면 `거래 반영 … · 미수집 …` 한 줄.
+  - 표 열: `카드사 / 금액 / 이용기간 / 거래 반영 / 미수집`. 하단 합계도
+    `카드 청구액 (명세서)` 아래 `└ 거래 반영 (같은 기간)` · `└ 미수집`(혼합 달은 `(일부)`).
   - 모바일 2행은 `미수집 … · 반영 N건 · MM-DD~MM-DD` — 좁은 폭에서 잘려도 미수집이 먼저 보인다.
-- **데이터**: 명세서 이용기간이 다음 달로 이어지면 그 달 행을 추가 조회한다(`listCardImports`).
-  - 필요한 달이 없으면 호출 0회. 병합은 `rowKey` 로 중복 제거.
-  - 조회 전·실패면 **미수집을 계산하지 않는다**(`-` + "불러오지 못해 계산하지 않았습니다").
-    다른 달의 잔여 응답을 쓰지 않도록 `{ month, rows }` 로 묶어 월이 다르면 버린다.
-- **검증**: 프론트 376(카드내역 19), typecheck·lint·build 0.
-  e2e `card-expenses-mobile` + `design-responsive` + `a11y` 55 passed(50 skipped, 뷰포트별 skip).
+- **검증**: 백엔드 512(신규 `CardUsageApiTest` 5 — 기간 밖 행 제외·월 경계·승인일 폴백·
+  참고 명세서·중복 row_key·잘못된 month 400), 프론트 376(카드내역 19), typecheck·lint·build 0.
+  e2e `card-expenses-mobile` + `design-responsive` + `a11y` 55 passed(50 skipped).
   실데이터 확인: 카드사 A 는 같은 기간 거래 반영이 청구액의 약 95%(90건), 카드사 B 는 약 17%(10건) —
   후자는 상세 명세서가 아직 도착하지 않아 미수집이 크다(§135 와 같은 데이터 공백).
-- **남은 것**: 지출 추이·대시보드 카드별 차트는 달력 월 기준(B안). 명세서 기간이 3개월 이상이면 추가 호출이 늘어난다.
+- **남은 것**: 지출 추이·대시보드 카드별 차트는 달력 월 기준. `listCardStatements` 프론트 헬퍼는
+  이 화면에서 더 쓰지 않는다(엔드포인트는 유지).

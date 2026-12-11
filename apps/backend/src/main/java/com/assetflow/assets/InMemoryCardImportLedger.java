@@ -36,6 +36,20 @@ public class InMemoryCardImportLedger implements CardImportLedger {
     }
 
     @Override
+    public List<ImportedRow> inRange(String fromDate, String toDate) {
+        synchronized (rows) {
+            List<ImportedRow> out = new ArrayList<>();
+            for (ImportedRow r : rows) {
+                String at = r.approvedAt();
+                if (at != null && at.compareTo(fromDate) >= 0 && at.compareTo(toDate) <= 0) {
+                    out.add(r);
+                }
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    @Override
     public List<ImportedRow> byBusinessNo(String businessNo) {
         if (businessNo == null || businessNo.isBlank()) {
             return List.of();

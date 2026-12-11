@@ -38,6 +38,80 @@ function notFound(): Response {
   } as Response;
 }
 
+
+/** §136 B안 응답의 카드사 행. */
+interface UsageCompany {
+  cardCompany: string;
+  source: "statement" | "approval";
+  amount: number;
+  statement: null | {
+    id: number; kind: "billing" | "detail"; usageMonth: string;
+    periodStart: string; periodEnd: string; totalAmount: number;
+  };
+  reflectedCount: number;
+  reflectedGross: number;
+  pending: number | null;
+  lastApprovedAt: string | null;
+  recentStatement: null | { id: number; kind: "billing" | "detail"; usageMonth: string; periodStart: string; periodEnd: string; totalAmount: number };
+}
+
+/** 카드사·명세서가 없는 달(승인일 기준). */
+function emptyUsage(
+  totals: Partial<{ amount: number; billingTotal: number; reflectedTotal: number; pendingTotal: number; source: "statement" | "mixed" | "approval" }> = {},
+  companies: UsageCompany[] = [],
+) {
+  return {
+    month: "2026-10",
+    totals: {
+      amount: 0, billingTotal: 0, reflectedTotal: 0, pendingTotal: 0,
+      source: "approval" as const, ...totals,
+    },
+    companies,
+  };
+}
+
+/** 카드사 행에서 합계를 계산해 서버 응답을 만든다 — 화면은 이 값만 그린다. */
+function usageWith(companies: UsageCompany[], month = "2026-10") {
+  const billingTotal = companies.filter((c) => c.statement).reduce((acc, c) => acc + (c.statement?.totalAmount ?? 0), 0);
+  const reflectedTotal = companies.filter((c) => c.statement).reduce((acc, c) => acc + c.reflectedGross, 0);
+  const amount = companies.reduce((acc, c) => acc + c.amount, 0);
+  const withStatement = companies.filter((c) => c.statement).length;
+  const source = withStatement === 0 ? "approval" : withStatement === companies.length ? "statement" : "mixed";
+  return {
+    month,
+    totals: {
+      amount, billingTotal, reflectedTotal,
+      pendingTotal: billingTotal - reflectedTotal, source,
+    } as { amount: number; billingTotal: number; reflectedTotal: number; pendingTotal: number; source: "statement" | "mixed" | "approval" },
+    companies,
+  };
+}
+
+function statementCompany(
+  cardCompany: string,
+  totalAmount: number,
+  opts: { start?: string; end?: string; reflected?: number; count?: number } = {},
+): UsageCompany {
+  const reflected = opts.reflected ?? 0;
+  return {
+    cardCompany, source: "statement", amount: totalAmount,
+    statement: {
+      id: 1, kind: "billing", usageMonth: "2026-10",
+      periodStart: opts.start ?? "2026-10-02", periodEnd: opts.end ?? "2026-11-03",
+      totalAmount,
+    },
+    reflectedCount: opts.count ?? 0, reflectedGross: reflected,
+    pending: totalAmount - reflected, lastApprovedAt: null, recentStatement: null,
+  };
+}
+
+function approvalCompany(cardCompany: string, amount: number, lastApprovedAt: string | null = null): UsageCompany {
+  return {
+    cardCompany, source: "approval", amount, statement: null,
+    reflectedCount: 0, reflectedGross: 0, pending: null, lastApprovedAt, recentStatement: null,
+  };
+}
+
 /**
  * 미분류 작업함만 채운 응답 — #46 검색 버튼 테스트 공용.
  * 카드 원장·명세서는 빈 배열로 둬 분류 편집 버튼이 작업함에만 생기게 한다.
@@ -46,7 +120,7 @@ function unclassifiedStub(groups: unknown[]) {
   return (path: string) => {
     if (path.includes("/card-imports/row-keys")) return apiResponse([]);
     if (path.includes("/assets/card-imports/unclassified")) return apiResponse(groups);
-    if (path.includes("/card-imports/statements")) return apiResponse([]);
+    if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
     if (path.includes("/assets/card-imports")) return apiResponse([]);
     return apiResponse({}, false, 500);
   };
@@ -82,7 +156,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) return apiResponse([
         { rowKey: "k1", approvedAt: "2026-10-01", merchantName: "우아한형제들", supplyExVat: 37_273, vat: 3_727, grossAmount: 41_000 },
         { rowKey: "k2", approvedAt: "2026-10-02", merchantName: "GS25", supplyExVat: 2_909, vat: 291, grossAmount: 3_200 },
@@ -97,20 +171,37 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(screen.getAllByText("44,200원").length).toBeGreaterThan(0);
   });
 
-  it("카드사별 표는 청구액을 대표로, 같은 기간 거래 반영·미수집을 함께 보여 준다 (§136 A안)", async () => {
+  it("카드사별 표는 서버가 합친 청구액·거래 반영·미수집을 그대로 보여 준다 (§136 B안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 3_326_643,
+      if (path.includes("/assets/card-usage")) return apiResponse({
+        month: "2026-10",
+        totals: {
+          amount: 3_688_873, billingTotal: 3_326_643,
+          reflectedTotal: 3_464_173, pendingTotal: -137_530, source: "mixed",
         },
-        {
-          id: 2, cardCompany: "삼성카드", kind: "billing", usageMonth: "2026-09",
-          periodStart: "2026-09-03", periodEnd: "2026-10-02", totalAmount: 890_156,
-        },
-      ]);
+        companies: [
+          {
+            cardCompany: "현대카드", source: "statement", amount: 3_326_643,
+            statement: {
+              id: 1, kind: "billing", usageMonth: "2026-10",
+              periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 3_326_643,
+            },
+            reflectedCount: 1, reflectedGross: 3_464_173, pending: -137_530,
+            lastApprovedAt: "2026-10-31", recentStatement: null,
+          },
+          {
+            cardCompany: "삼성카드", source: "approval", amount: 362_230,
+            statement: null, reflectedCount: 0, reflectedGross: 0, pending: null,
+            lastApprovedAt: "2026-10-21",
+            recentStatement: {
+              id: 2, kind: "billing", usageMonth: "2026-09",
+              periodStart: "2026-09-03", periodEnd: "2026-10-02", totalAmount: 890_156,
+            },
+          },
+        ],
+      });
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
           rowKey: "h1", approvedAt: "2026-10-31", merchantName: "현대가맹점",
@@ -127,36 +218,52 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
 
     expect(await screen.findByRole("heading", { name: "카드사별 사용금액" })).toBeDefined();
     const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
-    // 대표 금액 = 청구액. 같은 기간(10-02~11-03)에 든 거래만 반영한다.
+    // 대표 금액 = 서버가 준 청구액. 거래 반영·미수집도 서버 값 그대로다.
     expect(within(table).getByText("3,326,643원")).toBeDefined();
     expect(within(table).getByText("3,464,173원")).toBeDefined();
     expect(within(table).getByText("2026-10-02 ~ 2026-11-03")).toBeDefined();
-    // 3,326,643 − 3,464,173 = -137,530 — 기간이 같으므로 "미수집"이 의미를 갖는다.
     expect(within(table).getByText("-137,530원")).toBeDefined();
     // 이 달 명세서가 없는 카드사는 승인일 합계 + 최근 명세서 기간을 참고로 보여 준다.
     expect(within(table).getByText("362,230원")).toBeDefined();
     expect(within(table).getByText("승인일 기준")).toBeDefined();
     expect(within(table).getAllByText(/최근 2026-09-03 ~ 2026-10-02/).length).toBeGreaterThan(0);
-    // 표시된 카드사 금액을 모두 합친 값이 상단 대표 숫자다(명세서+승인일 혼합 → "일부 추정").
+    // 상단 대표 숫자도 서버 합계 하나다(일부만 명세서 → "일부 추정").
     const hero = screen.getByRole("group", { name: "이번 달 카드 합계" });
     expect(within(hero).getByText("이번 달 카드 사용액 (일부 추정)")).toBeDefined();
     expect(within(hero).getByText("3,688,873원")).toBeDefined();
   });
 
-  it("상단 합계는 모든 카드사의 청구액을 합친 하나의 숫자다 (§136)", async () => {
-    stubFetch((path) => {
+  it("상단 합계는 서버가 합친 하나의 숫자다 — 추가 월 조회 없이 응답만 쓴다 (§136 B안)", async () => {
+    const fetchMock = stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 300_000,
+      if (path.includes("/assets/card-usage")) return apiResponse({
+        month: "2026-10",
+        totals: {
+          amount: 500_000, billingTotal: 500_000,
+          reflectedTotal: 330_000, pendingTotal: 170_000, source: "statement",
         },
-        {
-          id: 2, cardCompany: "삼성카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 200_000,
-        },
-      ]);
+        companies: [
+          {
+            cardCompany: "현대카드", source: "statement", amount: 300_000,
+            statement: {
+              id: 1, kind: "billing", usageMonth: "2026-10",
+              periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 300_000,
+            },
+            reflectedCount: 1, reflectedGross: 220_000, pending: 80_000,
+            lastApprovedAt: "2026-10-05", recentStatement: null,
+          },
+          {
+            cardCompany: "삼성카드", source: "statement", amount: 200_000,
+            statement: {
+              id: 2, kind: "billing", usageMonth: "2026-10",
+              periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 200_000,
+            },
+            reflectedCount: 1, reflectedGross: 110_000, pending: 90_000,
+            lastApprovedAt: "2026-10-06", recentStatement: null,
+          },
+        ],
+      });
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
           rowKey: "h1", approvedAt: "2026-10-05", merchantName: "현대가맹점",
@@ -175,15 +282,25 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(within(hero).getByText("이번 달 카드 청구액")).toBeDefined();
     // 300,000 + 200,000 — 카드사별 금액을 합친 하나의 숫자.
     expect(within(hero).getByText("500,000원")).toBeDefined();
-    // 같은 기간 거래 반영 합계와 미수집도 한 줄로 합쳐 보여 준다.
     expect(within(hero).getByText("거래 반영 330,000원 · 미수집 170,000원")).toBeDefined();
+
+    // §136 B안: 프론트는 명세서·행을 따로 받아 합치지 않는다 — 카드 사용 API 1회면 끝난다.
+    const urls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(urls.filter((u) => u.includes("/assets/card-usage")).length).toBe(1);
+    expect(urls.filter((u) => u.includes("/card-imports/statements")).length).toBe(0);
   });
 
   it("카드 명세서가 없으면 카드 금액 옆에 '추정' 배지를 붙인다 (이슈 #51)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage({ amount: 41_000 }, [
+        {
+          cardCompany: "미확인", source: "approval", amount: 41_000, statement: null,
+          reflectedCount: 0, reflectedGross: 0, pending: null,
+          lastApprovedAt: "2026-10-01", recentStatement: null,
+        },
+      ]));
       if (path.includes("/assets/card-imports")) return apiResponse([
         { rowKey: "k1", approvedAt: "2026-10-01", merchantName: "우아한형제들", supplyExVat: 37_273, vat: 3_727, grossAmount: 41_000, expenseKind: "식비", subCategory: "배달" },
       ]);
@@ -193,7 +310,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
 
     const badge = await screen.findByText("추정");
     expect(badge.getAttribute("title")).toBe("카드 명세서가 없어 승인일 기준으로 계산했습니다");
-    // A안: 명세서가 없으면 청구액·거래 반영·미수집 행 자체가 없다.
+    // 명세서가 없으면 청구액·거래 반영·미수집 행 자체가 없다.
     expect(screen.queryByText(/카드 청구액/)).toBeNull();
     expect(screen.queryByText(/기간 차이/)).toBeNull();
   });
@@ -202,12 +319,9 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 3_326_643,
-        },
-      ]);
+      if (path.includes("/assets/card-usage")) return apiResponse(usageWith([
+        statementCompany("현대카드", 3_326_643, { reflected: 41_000, count: 1 }),
+      ]));
       if (path.includes("/assets/card-imports")) return apiResponse([
         { rowKey: "k1", approvedAt: "2026-10-01", merchantName: "우아한형제들", supplyExVat: 37_273, vat: 3_727, grossAmount: 41_000, expenseKind: "식비", subCategory: "배달", cardCompany: "현대카드" },
       ]);
@@ -216,7 +330,6 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     renderPage();
 
     // 명세서가 화면에 반영된 뒤(카드사별 표의 청구액) 배지가 없음을 확인한다.
-    // 표는 카드 원장만으로 먼저 뜰 수 있다 — 청구액은 조회가 끝난 뒤 채워지므로 기다린다.
     const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
     expect((await within(table).findAllByText("3,326,643원")).length).toBeGreaterThan(0);
     expect(screen.queryByText("추정")).toBeNull();
@@ -224,18 +337,23 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
 
   /*
    * 이슈 #56 — 판단은 카드사별이다. 현대는 명세서가 없고 삼성만 있어 "일부 추정"이다.
-   * 서버(MonthlyExpenseTotals)가 카드사별로 명세서/승인일을 섞어 계산한다.
+   * §136 B안에서도 출처 판정은 서버가 MonthlyExpenseTotals 규칙으로 내려 준다.
    */
   it("일부 카드사만 명세서가 있으면 '일부 추정' 배지와 '일부' 라벨을 보여 준다 (이슈 #56)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "삼성카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-09-03", periodEnd: "2026-10-02", totalAmount: 890_156,
+      if (path.includes("/assets/card-usage")) return apiResponse({
+        month: "2026-10",
+        totals: {
+          amount: 4_099_033, billingTotal: 890_156,
+          reflectedTotal: 0, pendingTotal: 890_156, source: "mixed",
         },
-      ]);
+        companies: [
+          statementCompany("삼성카드", 890_156, { start: "2026-09-03", end: "2026-10-02" }),
+          approvalCompany("현대카드", 3_208_877, "2026-10-15"),
+        ],
+      });
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
           rowKey: "h1", approvedAt: "2026-10-15", merchantName: "현대가맹점",
@@ -258,7 +376,6 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     // 청구액 행은 명세서가 있는 카드사만의 합계다 — 라벨이 그 사실을 밝힌다.
     expect(within(summary).getByText("카드 청구액 (명세서, 일부)")).toBeDefined();
     expect(within(summary).getAllByText("890,156원").length).toBeGreaterThan(0);
-    // 혼합 달은 명세서가 있는 카드사만의 부분 합계다 — 라벨이 그 사실을 밝힌다.
     expect(within(summary).getByText("└ 거래 반영 (같은 기간, 일부)")).toBeDefined();
     expect(within(summary).getByText("└ 미수집 (일부)")).toBeDefined();
     // "일부 추정"만 있고 전체 추정("추정")은 아니다.
@@ -269,12 +386,9 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 3_326_643,
-        },
-      ]);
+      if (path.includes("/assets/card-usage")) return apiResponse(usageWith([
+        statementCompany("현대카드", 3_326_643, { reflected: 41_000, count: 1 }),
+      ]));
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
           rowKey: "k1", approvedAt: "2026-10-01", merchantName: "우아한형제들",
@@ -293,19 +407,15 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
   });
 
   /*
-   * §136 A안 — 명세서는 하나의 데이터다. 청구액 아래에 같은 기간 거래 반영과
-   * 미수집(청구액 − 거래 반영)을 붙인다. 승인일 달력 월 합계와 섞지 않는다.
+   * §136 B안 — 하단 합계도 서버가 준 청구액·거래 반영·미수집을 그대로 쓴다.
    */
-  it("명세서가 있으면 청구액 아래에 같은 기간 거래 반영·미수집을 보여 준다 (§136 A안)", async () => {
+  it("명세서가 있으면 청구액 아래에 같은 기간 거래 반영·미수집을 보여 준다 (§136 B안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 130_000,
-        },
-      ]);
+      if (path.includes("/assets/card-usage")) return apiResponse(usageWith([
+        statementCompany("현대카드", 130_000, { reflected: 100_000, count: 1 }),
+      ]));
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
           rowKey: "k1", approvedAt: "2026-10-05", merchantName: "우아한형제들",
@@ -316,13 +426,12 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     });
     renderPage();
 
-    // 합계 블록은 카드 원장이 준비되는 즉시 뜬다 — 청구액 행은 **명세서 조회가 끝나야**
+    // 합계 블록은 카드 원장이 준비되는 즉시 뜬다 — 청구액 행은 **카드 사용 응답이 와야**
     // 나타나므로(지연 표시는 의도된 동작) 그 행을 먼저 기다린 뒤에 센다.
     const summary = await screen.findByLabelText("이 달 카드 카테고리별 합계");
     expect(await within(summary).findByText("카드 청구액 (명세서)")).toBeDefined();
     await waitFor(() => {
       expect(within(summary).getByText("130,000원")).toBeDefined();
-      // 같은 기간(10-02~11-03) 거래는 100,000원, 미수집은 30,000원.
       expect(within(summary).getByText("└ 거래 반영 (같은 기간)")).toBeDefined();
       expect(within(summary).getByText("└ 미수집")).toBeDefined();
       expect(within(summary).getByText("30,000원")).toBeDefined();
@@ -330,16 +439,13 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(screen.queryByText("추정")).toBeNull();
   });
 
-  it("거래가 청구액과 같으면 미수집이 0원이다 (§136 A안)", async () => {
+  it("거래가 청구액과 같으면 미수집이 0원이다 (§136 B안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 100_000,
-        },
-      ]);
+      if (path.includes("/assets/card-usage")) return apiResponse(usageWith([
+        statementCompany("현대카드", 100_000, { reflected: 100_000, count: 2 }),
+      ]));
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
           rowKey: "k1", approvedAt: "2026-10-05", merchantName: "통신요금",
@@ -362,16 +468,13 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(within(summary).getAllByText("0원").length).toBeGreaterThan(0);
   });
 
-  it("미수집은 승인일 달력 월이 아니라 같은 기간 거래 합계 기준이다 (§136 A안)", async () => {
+  it("미수집은 승인일 달력 월이 아니라 같은 기간 거래 합계 기준이다 (§136 B안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([
-        {
-          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
-          periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 55_000,
-        },
-      ]);
+      if (path.includes("/assets/card-usage")) return apiResponse(usageWith([
+        statementCompany("현대카드", 55_000, { reflected: 100_000, count: 3 }),
+      ]));
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
           rowKey: "k1", approvedAt: "2026-10-05", merchantName: "통신요금",
@@ -399,11 +502,12 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(within(summary).getByText("-45,000원")).toBeDefined();
   });
 
+
   it("카드 원장이 실패하면 카드 단위 오류와 재시도가 뜬다 (§26 재사용)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) return apiResponse({}, false, 500);
       return apiResponse({}, false, 500);
     });
@@ -420,7 +524,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       }
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) {
         return apiResponse([
           { rowKey: "k1", approvedAt: "2026-10-01", merchantName: "스타벅스 강남점", supplyExVat: 4500, vat: 500, grossAmount: 5000, cardMasked: "1234", expenseKind: "식비" },
@@ -458,7 +562,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
           { merchantName: "네이버페이", count: 2, grossTotal: 30_000, firstApprovedAt: "2026-09-01", lastApprovedAt: "2026-10-01" },
         ]);
       }
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) {
         return apiResponse([
           { rowKey: "k1", approvedAt: "2026-09-01", merchantName: "네이버페이", supplyExVat: 9_000, vat: 1_000, grossAmount: 10_000, cardMasked: "1234", expenseKind: "" },
@@ -572,7 +676,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) {
         return apiResponse([
           { rowKey: "k1", approvedAt: "2026-10-01", merchantName: "분류된상점", supplyExVat: 4_500, vat: 500, grossAmount: 5_000, expenseKind: "식비" },
@@ -614,7 +718,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       }
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) return apiResponse(rows);
       return apiResponse({}, false, 500);
     });
@@ -654,7 +758,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) return apiResponse([
         { rowKey: "k1", approvedAt: "2026-10-01", merchantName: "우아한형제들", supplyExVat: 37_273, vat: 3_727, grossAmount: 41_000, expenseKind: "식비" },
         { rowKey: "k2", approvedAt: "2026-10-02", merchantName: "GS25", supplyExVat: 2_909, vat: 291, grossAmount: 3_200, expenseKind: "식비" },
@@ -677,7 +781,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/card-imports/statements")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
       if (path.includes("/assets/card-imports")) return apiResponse([]);
       return apiResponse({}, false, 500);
     });

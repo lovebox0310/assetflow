@@ -131,6 +131,38 @@ const STATEMENTS = [
   { id: 2, cardCompany: "삼성카드", kind: "detail", usageMonth: THIS_MONTH, periodStart: `${LAST_MONTH}-01`, periodEnd: `${LAST_MONTH}-30`, totalAmount: 128_000 },
 ];
 
+/** §136 B안 — 서버가 명세서와 행을 합쳐 내려 주는 응답. */
+const CARD_USAGE = {
+  month: THIS_MONTH,
+  totals: {
+    amount: 458_700,
+    billingTotal: 412_300,
+    reflectedTotal: 80_000,
+    pendingTotal: 332_300,
+    source: "mixed",
+  },
+  companies: [
+    {
+      cardCompany: "현대카드", source: "statement", amount: 412_300,
+      statement: {
+        id: 1, kind: "billing", usageMonth: THIS_MONTH,
+        periodStart: `${LAST_MONTH}-15`, periodEnd: `${THIS_MONTH}-14`, totalAmount: 412_300,
+      },
+      reflectedCount: 2, reflectedGross: 80_000, pending: 332_300,
+      lastApprovedAt: day(3), recentStatement: null,
+    },
+    {
+      cardCompany: "삼성카드", source: "approval", amount: 46_400, statement: null,
+      reflectedCount: 0, reflectedGross: 0, pending: null,
+      lastApprovedAt: day(6),
+      recentStatement: {
+        id: 2, kind: "detail", usageMonth: THIS_MONTH,
+        periodStart: `${LAST_MONTH}-01`, periodEnd: `${LAST_MONTH}-30`, totalAmount: 128_000,
+      },
+    },
+  ],
+};
+
 const UNCLASSIFIED = [
   { merchantName: "미분류상점", count: 2, grossTotal: 45_000, firstApprovedAt: day(6), lastApprovedAt: day(7), businessCategory: "편의점", businessNo: "987-65-43210" },
   { merchantName: "동네세탁", count: 1, grossTotal: 12_000, firstApprovedAt: day(4), lastApprovedAt: day(4), businessCategory: "세탁", businessNo: "876-54-32109" },
@@ -185,6 +217,7 @@ export async function mockScreenApi(page: Page, screen: ScreenKey) {
     if (pathname === "/api/v1/assets/card-imports") return ok(CARD_ROWS);
     if (pathname === "/api/v1/assets/card-imports/row-keys") return ok(CARD_ROWS.map((row) => row.rowKey));
     if (pathname === "/api/v1/assets/card-imports/statements") return ok(STATEMENTS);
+    if (pathname === "/api/v1/assets/card-usage") return ok(CARD_USAGE);
     if (pathname === "/api/v1/assets/card-imports/unclassified") return ok(UNCLASSIFIED);
     if (pathname === "/api/v1/card-email-import-settings/hyundaicard") return ok(CARD_EMAIL_SETTINGS);
     if (pathname === "/api/v1/card-email-import-settings/samsungcard") {

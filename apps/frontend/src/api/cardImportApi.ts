@@ -204,6 +204,52 @@ export function listCardStatements(from: string, to: string): Promise<CardStatem
 }
 
 /**
+ * §136 B안 — 서버가 명세서와 거래 행을 한 번에 합쳐 내려 주는 월별 카드 사용 요약.
+ * 기간·명세서 매칭과 합산은 서버가 한다. 프론트는 받은 값만 그린다.
+ */
+export interface CardUsageStatement {
+  id: number;
+  kind: "billing" | "detail";
+  usageMonth: string;
+  periodStart: string;
+  periodEnd: string;
+  totalAmount: number;
+}
+
+export interface CardUsageCompany {
+  cardCompany: string;
+  /** statement: 청구액 근거, approval: 승인일 합계 근거 */
+  source: "statement" | "approval";
+  /** 화면의 "금액" — 명세서가 있으면 청구액, 없으면 승인일 합계 */
+  amount: number;
+  statement: CardUsageStatement | null;
+  reflectedCount: number;
+  reflectedGross: number;
+  /** 청구액 − 같은 기간 거래 합계. 명세서가 없으면 null */
+  pending: number | null;
+  lastApprovedAt: string | null;
+  /** 이 달 명세서가 없을 때 참고용 최근 명세서 */
+  recentStatement: CardUsageStatement | null;
+}
+
+export interface CardUsage {
+  month: string;
+  totals: {
+    /** 카드사 금액의 합 — 화면 상단 대표 숫자 */
+    amount: number;
+    billingTotal: number;
+    reflectedTotal: number;
+    pendingTotal: number;
+    source: "statement" | "mixed" | "approval";
+  };
+  companies: CardUsageCompany[];
+}
+
+export function getCardUsage(month: string): Promise<CardUsage> {
+  return apiFetch<CardUsage>(`/api/v1/assets/card-usage?month=${month}`);
+}
+
+/**
  * from~to(YYYY-MM, 양끝 포함)의 월별 대분류 합계를 조회한다.
  * 서버가 자산 이동(저축/투자)을 제외하고, 36개월을 넘는 범위는 400 으로 거절한다.
  *
