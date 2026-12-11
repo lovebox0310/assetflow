@@ -15,6 +15,9 @@ public class InMemoryCardStatementLedger implements CardStatementLedger {
     private final List<StatementRow> rows = new ArrayList<>();
     private final AtomicLong nextId = new AtomicLong(1);
 
+    /** §51 월 카드 금액에 쓰는 명세서 종류 — 상세내역서(detail)가 이 종류의 행을 덮으면 안 된다. */
+    private static final String BILLING = "billing";
+
     @Override
     public List<StatementRow> inRange(String fromMonth, String toMonth) {
         synchronized (rows) {
@@ -37,6 +40,11 @@ public class InMemoryCardStatementLedger implements CardStatementLedger {
                 if (current.cardCompany().equals(row.cardCompany())
                         && current.periodStart().equals(row.periodStart())
                         && current.periodEnd().equals(row.periodEnd())) {
+                    // §135 보완: 저장된 청구서(billing)는 detail 로 덮지 않는다 —
+                    // PostgresCardStatementLedger#UPSERT_SQL 가드와 같은 의미론.
+                    if (BILLING.equals(current.kind()) && !BILLING.equals(row.kind())) {
+                        return;
+                    }
                     rows.set(i, new StatementRow(current.id(), row.cardCompany(), row.kind(),
                             row.usageMonth(), row.periodStart(), row.periodEnd(), row.totalAmount()));
                     return;

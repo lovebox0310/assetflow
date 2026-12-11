@@ -1,6 +1,8 @@
 package com.assetflow.assets.card.email;
 
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
 
 /**
  * 이메일 명세서 첨부 파일 다운로더 계약 (§63, §68).
@@ -12,6 +14,11 @@ import java.nio.file.Path;
  * <p>카드사마다 발신자·제목·첨부명이 다르므로 {@link MailCriteria} 를 **반드시**
  * 받는다. 조건을 무시하고 다른 카드사 첨부를 돌려주면 안 된다. 3-arg 메서드는
  * 현대카드용 하위 호환 편의 메서드다.</p>
+ *
+ * <p>삼성카드는 '이용대금 명세서'(청구서)와 '이용상세내역서'(거래내역)가 <b>같은
+ * 첨부명</b>을 쓴다. 최신 1건만 받으면 청구서가 도착한 뒤로는 상세내역서를 영원히
+ * 놓친다(§135). 그래서 {@link #downloadCandidates} 로 최신순 후보 N건을 받아
+ * 호출자가 골라 쓰게 한다.</p>
  */
 public interface CardEmailAttachmentDownloader {
 
@@ -38,6 +45,15 @@ public interface CardEmailAttachmentDownloader {
     }
 
     /**
+     * 이메일에서 찾은 첨부 후보 1건.
+     *
+     * @param file       workDir 에 저장된 첨부 파일 경로
+     * @param subject    메일 제목(원문). 로깅 전 반드시 마스킹한다
+     * @param receivedAt 메일 수신(발신) 시각. 알 수 없으면 null
+     */
+    record CandidateAttachment(Path file, String subject, Instant receivedAt) {}
+
+    /**
      * @param email 이메일 주소
      * @param password 이메일 계정 비밀번호(IMAP 앱 비밀번호 등)
      * @param workDir 첨부 파일을 저장할 임시 디렉토리
@@ -45,6 +61,23 @@ public interface CardEmailAttachmentDownloader {
      * @return 저장된 첨부 파일 경로, 없으면 null
      */
     Path download(String email, String password, Path workDir, MailCriteria criteria) throws Exception;
+
+    /**
+     * 일치하는 첨부 후보를 <b>최신순</b>으로 최대 {@code maxCandidates}건 돌려준다.
+     *
+     * <p>기본 구현은 {@link #download} 한 건을 감싼다 — 기존 구현체(현대카드 경로)는
+     * 이 메서드를 몰라도 그대로 동작한다. 여러 건을 돌려주는 구현체는 후보마다
+     * 다른 파일명으로 저장해야 한다.</p>
+     */
+    default List<CandidateAttachment> downloadCandidates(String email, String password, Path workDir,
+                                                         MailCriteria criteria, int maxCandidates)
+            throws Exception {
+        Path single = download(email, password, workDir, criteria);
+        if (single == null) {
+            return List.of();
+        }
+        return List.of(new CandidateAttachment(single, null, null));
+    }
 
     /** 현대카드 기본 조건으로 다운로드한다. */
     default Path download(String email, String password, Path workDir) throws Exception {

@@ -6541,3 +6541,37 @@ footer 위치·순서** 처럼 조건과 무관하게 참인 성질로 쓴다.
 - 사용자 조치: 계좌 15는 `⋯ → 동기화 해제` 후 수동 관리(잔액 0원 유지).
 
 **검증**: 백엔드 485, 프론트 370, e2e 235, 디자인 스냅샷 102.
+
+## 135) 삼성카드 이메일 명세서가 거래 행을 0건만 저장한 원인 (2026-12-11)
+
+- **증상**: `card_imports` 에 `source='email'` 삼성 행이 0건(csv 207, unknown 18). 현대는 email 53건 정상.
+- **원인 A**: 다운로더가 발신자 일치 메일을 최신순 정렬한 뒤 **첫 일치 첨부 1건에서 return**.
+- **원인 B**: 삼성 검색 조건이 제목을 안 보고 첨부명(`samsungcard_detail.html`)만 본다.
+  '이용대금 명세서'(청구서)와 '이용상세내역서'(거래내역)가 **같은 첨부명**이라, 청구서가
+  도착한 뒤로 최신 1건은 영원히 청구서였다(2026-11-13 이후 공백).
+- 참고: 파싱 성공 ≠ 저장 성공. 49행을 파싱해도 자연키(카드사·이용일·금액) 중복이면 0건 저장.
+- **수정**
+  - `CardEmailAttachmentDownloader#downloadCandidates(..., maxCandidates)` 추가(기본 구현은
+    기존 `download` 1건을 감싼다 — 현대 경로 무변경). 후보는 **최신순**.
+  - `GmailImapAttachmentDownloader`: 후보를 최대 N건 모아 후보별 파일명으로 저장.
+    `download(...)` 는 `downloadCandidates(...,1)` 위임.
+  - `VestMailSamsungImporter`: 후보를 최대 `app.card.email.max-candidates`(기본 5)건 훑어
+    **kind=detail 이고 행이 있는 첫 후보를 채택하고 즉시 중단**. 없으면 최신 후보(보통 청구서)로
+    기간·총액만 반영(§72 유지). 후보 1건 추출 실패는 다음 후보로 넘어가고, 전부 실패하면 FAILED.
+  - 로그: 후보마다 `receivedAt`·마스킹된 제목(날짜·연월·4자리 이상 숫자·이메일 주소)·kind·rows·
+    `ledger.addAll()` 반환값(saved). 청구서만 반영되면
+    `SamsungCard billing-only — ... statement N KRW recorded, rows=0, saved=0`.
+  - `card_email_import_settings.status`(SUCCESS/NO_MAIL/FAILED)와 컨트롤러 경로는 그대로.
+
+**검증**: 백엔드 507(485 + 신규 22), 실패 0.
+- **§135 보완 (2026-12-11)**: 청구서가 detail 보다 항상 최신이라 detail 채택 시 청구서 요약이
+  버려지던 유실을 막았다 — 청구서(행 없음) 후보는 **만나는 자리에서 바로 `upsert`** 하고,
+  같은 실행에서 두 번째 이후 청구서는 저장하지 않는다(최신 우선). detail 을 채택해 return 하는
+  경로에서도 청구서 금액이 남는다(`billingThenDetailKeepsBillingStatement`).
+- **QA B1 수정 (2026-12-11)**: 위 유실은 호출 순서뿐 아니라 **저장 계층**에서도 막아야 했다.
+  `card_statements` 유니크 키가 기간만 포함해 같은 기간 detail 이 청구서 행을 덮었다(§51 폴백).
+  `PostgresCardStatementLedger#UPSERT_SQL` 에 `WHERE card_statements.kind <> 'billing' OR
+  EXCLUDED.kind = 'billing'` 가드를 넣고, `InMemoryCardStatementLedger` 도 같은 의미론으로 맞췄다.
+  스키마는 그대로(SQL 가드만). 실 PostgreSQL(일회용 클러스터)에서 5경우를 고정했다 —
+  `PostgresCardStatementLedgerTest` skip 0. 가드로 거부된 저장은
+  `card statement skipped — billing exists for the same period (company=…, period=…)` 로 남는다.
