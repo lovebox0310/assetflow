@@ -85,7 +85,8 @@ public class CardUsageService {
         Map<String, CardStatementLedger.StatementRow> billing = new LinkedHashMap<>();
         Map<String, CardStatementLedger.StatementRow> recentBefore = new LinkedHashMap<>();
         for (CardStatementLedger.StatementRow s : statementLedger.inRange(recentFrom, month)) {
-            if (!BILLING.equals(s.kind())) {
+            // 0원 이하 청구서는 월 금액 근거가 아니다 — 맵에 넣으면 조회 범위만 넓어진다.
+            if (!BILLING.equals(s.kind()) || s.totalAmount() <= 0) {
                 continue;
             }
             String company = MonthlyExpenseTotals.companyKey(s.cardCompany());
@@ -145,7 +146,7 @@ public class CardUsageService {
             CardStatementLedger.StatementRow statement = billing.get(company);
             long approvalAmount = approvalByCompany.getOrDefault(company, 0L);
             // 총액 0 인 청구서는 월 금액 근거로 쓰지 않는다 — MonthlyExpenseTotals 와 같은 판정.
-            if (statement == null || statement.totalAmount() <= 0) {
+            if (statement == null) {
                 views.add(new CompanyView(company, MonthlyExpenseTotals.CARD_SOURCE_APPROVAL,
                         approvalAmount, null, 0, 0L, null,
                         lastApprovedByCompany.get(company), view(recentBefore.get(company))));
@@ -155,6 +156,7 @@ public class CardUsageService {
 
             int count = 0;
             long reflected = 0;
+            String lastInPeriod = null;
             for (CardImportLedger.ImportedRow r : rows) {
                 if (!company.equals(MonthlyExpenseTotals.companyKey(r.cardCompany()))) {
                     continue;
@@ -166,12 +168,14 @@ public class CardUsageService {
                 }
                 count += 1;
                 reflected += r.grossAmount();
+                if (lastInPeriod == null || at.compareTo(lastInPeriod) > 0) {
+                    lastInPeriod = at;
+                }
             }
 
             views.add(new CompanyView(company, MonthlyExpenseTotals.CARD_SOURCE_STATEMENT,
                     statement.totalAmount(), view(statement), count, reflected,
-                    statement.totalAmount() - reflected,
-                    lastApprovedByCompany.get(company), null));
+                    statement.totalAmount() - reflected, lastInPeriod, null));
             amountTotal += statement.totalAmount();
             billingTotal += statement.totalAmount();
             reflectedTotal += reflected;

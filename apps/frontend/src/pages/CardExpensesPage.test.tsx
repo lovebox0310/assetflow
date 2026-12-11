@@ -222,7 +222,8 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(within(table).getByText("3,326,643원")).toBeDefined();
     expect(within(table).getByText("3,464,173원")).toBeDefined();
     expect(within(table).getByText("2026-10-02 ~ 2026-11-03")).toBeDefined();
-    expect(within(table).getByText("-137,530원")).toBeDefined();
+    // 리뷰 #1: 음수는 부호 대신 "초과"로 읽는다.
+    expect(within(table).getByText("초과 137,530원")).toBeDefined();
     // 이 달 명세서가 없는 카드사는 승인일 합계 + 최근 명세서 기간을 참고로 보여 준다.
     expect(within(table).getByText("362,230원")).toBeDefined();
     expect(within(table).getByText("승인일 기준")).toBeDefined();
@@ -499,9 +500,35 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     await waitFor(() => expect(within(summary).getAllByText("55,000원").length).toBe(2));
     expect(within(summary).getByText("└ 거래 반영 (같은 기간)")).toBeDefined();
     expect(within(summary).getByText("└ 미수집")).toBeDefined();
-    expect(within(summary).getByText("-45,000원")).toBeDefined();
+    expect(within(summary).getByText("초과 45,000원")).toBeDefined();
   });
 
+
+  it("거래 반영이 청구액을 넘으면 '초과'로 표시한다 (§136 리뷰)", async () => {
+    stubFetch((path) => {
+      if (path.includes("/card-imports/row-keys")) return apiResponse([]);
+      if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(usageWith([
+        // 서버 계약은 부호 있는 값(-12,000) 그대로다.
+        statementCompany("현대카드", 100_000, { reflected: 112_000, count: 2 }),
+      ]));
+      if (path.includes("/assets/card-imports")) return apiResponse([
+        {
+          rowKey: "k1", approvedAt: "2026-10-05", merchantName: "통신요금",
+          supplyExVat: 36_364, vat: 3_636, grossAmount: 40_000, expenseKind: "주거/통신", subCategory: "통신비", cardCompany: "현대카드",
+        },
+      ]);
+      return apiResponse({}, false, 500);
+    });
+    renderPage();
+
+    const hero = await screen.findByRole("group", { name: "이번 달 카드 합계" });
+    expect(within(hero).getByText("거래 반영 112,000원 · 초과 12,000원")).toBeDefined();
+    const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
+    expect(within(table).getByText("초과 12,000원")).toBeDefined();
+    const summary = screen.getByLabelText("이 달 카드 카테고리별 합계");
+    await waitFor(() => expect(within(summary).getByText("초과 12,000원")).toBeDefined());
+  });
 
   it("카드 원장이 실패하면 카드 단위 오류와 재시도가 뜬다 (§26 재사용)", async () => {
     stubFetch((path) => {

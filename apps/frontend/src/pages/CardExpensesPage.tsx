@@ -34,6 +34,14 @@ import { CardImportPanel } from "../components/CardImportPanel";
 import { formatKrwExact } from "../utils/formatters";
 
 /**
+ * §136 리뷰: 청구액보다 거래 반영이 크면 "초과 …" 로 읽는다.
+ * 서버 계약은 부호 있는 값을 유지하고, 표시만 바꾼다.
+ */
+function formatPending(pending: number): string {
+  return pending < 0 ? `초과 ${formatKrwExact(Math.abs(pending))}` : formatKrwExact(pending);
+}
+
+/**
  * 이슈 #46 — 미분류 검색의 두 버튼 아이콘.
  *
  * 종전 `Input.Search`(allowClear)는 두 조작의 접근 이름이 antd 내부 아이콘
@@ -473,7 +481,7 @@ export function CardExpensesPage({
       header: "미수집",
       numeric: true,
       mobile: "meta",
-      render: (row) => (row.pending == null ? "-" : formatKrwExact(row.pending)),
+      render: (row) => (row.pending == null ? "-" : formatPending(row.pending)),
     },
   ];
 
@@ -600,8 +608,9 @@ export function CardExpensesPage({
                 </div>
                 {usage && usage.totals.billingTotal > 0 ? (
                   <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 2 }}>
-                    거래 반영 {formatKrwExact(usage.totals.reflectedTotal)} · 미수집{" "}
-                    {formatKrwExact(usage.totals.pendingTotal)}
+                    거래 반영 {formatKrwExact(usage.totals.reflectedTotal)} ·{" "}
+                    {usage.totals.pendingTotal < 0 ? "" : "미수집 "}
+                    {formatPending(usage.totals.pendingTotal)}
                   </Typography.Text>
                 ) : null}
               </div>
@@ -615,7 +624,9 @@ export function CardExpensesPage({
                 rowSubtitle={(row) =>
                   row.statement
                     ? `${
-                        row.pending == null ? "미수집 계산 중" : `미수집 ${formatKrwExact(row.pending)}`
+                        row.pending == null
+                          ? "미수집 계산 중"
+                          : `${row.pending < 0 ? "" : "미수집 "}${formatPending(row.pending)}`
                       } · 반영 ${row.reflectedCount}건 · ${row.statement.periodStart.slice(5)}~${row.statement.periodEnd.slice(5)}`
                     : row.recentStatement
                       ? `명세서 없음 · 승인일 기준 · 최근 ${row.recentStatement.periodStart} ~ ${row.recentStatement.periodEnd}`
@@ -903,7 +914,7 @@ export function CardExpensesPage({
                         type="secondary"
                         style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
                       >
-                        {formatKrwExact(usage.totals.pendingTotal)}
+                        {formatPending(usage.totals.pendingTotal)}
                       </Typography.Text>
                     </div>
                   </>

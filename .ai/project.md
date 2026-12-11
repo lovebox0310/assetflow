@@ -6605,8 +6605,17 @@ footer 위치·순서** 처럼 조건과 무관하게 참인 성질로 쓴다.
   - 표 열: `카드사 / 금액 / 이용기간 / 거래 반영 / 미수집`. 하단 합계도
     `카드 청구액 (명세서)` 아래 `└ 거래 반영 (같은 기간)` · `└ 미수집`(혼합 달은 `(일부)`).
   - 모바일 2행은 `미수집 … · 반영 N건 · MM-DD~MM-DD` — 좁은 폭에서 잘려도 미수집이 먼저 보인다.
-- **검증**: 백엔드 512(신규 `CardUsageApiTest` 5 — 기간 밖 행 제외·월 경계·승인일 폴백·
-  참고 명세서·중복 row_key·잘못된 month 400), 프론트 376(카드내역 19), typecheck·lint·build 0.
+- **리뷰 반영 (2026-12-11)**
+  - `pending < 0` 은 서버 계약(부호 있는 값)을 유지하고 화면에서만 `초과 {금액}` 으로 표시한다
+    (표·상단 한 줄·하단 합계·모바일 2행). 프론트에 초과 케이스 테스트 추가.
+  - `CardUsageApiTest` 에 **합계 불변식**(mixed: `totals.amount` = 행 amount 합,
+    `billingTotal` = statement.totalAmount 합, `reflectedTotal` = reflectedGross 합)을 고정했다.
+  - 명세서가 있는 카드사의 `lastApprovedAt` 은 **이용기간 안**의 마지막 승인일로 계산한다
+    (달력 월만 보면 기간 밖 날짜가 "마지막 승인"으로 보인다).
+  - `totalAmount <= 0` 청구서는 billing 맵에 넣지 않는다 — 조회 범위만 넓히던 부작용 제거.
+- **검증**: 백엔드 515(신규 `CardUsageApiTest` 8 — 기간 밖 행 제외·월 경계·승인일 폴백·
+  참고 명세서·중복 row_key·잘못된 month 400·합계 불변식·기간 안 마지막 승인일·0원 청구서),
+  프론트 377(카드내역 20), typecheck·lint·build 0.
   e2e `card-expenses-mobile` + `design-responsive` + `a11y` 55 passed(50 skipped).
   실데이터 확인: 카드사 A 는 같은 기간 거래 반영이 청구액의 약 95%(90건), 카드사 B 는 약 17%(10건) —
   후자는 상세 명세서가 아직 도착하지 않아 미수집이 크다(§135 와 같은 데이터 공백).
