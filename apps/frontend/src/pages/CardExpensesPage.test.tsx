@@ -97,7 +97,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(screen.getAllByText("44,200원").length).toBeGreaterThan(0);
   });
 
-  it("카드사별 사용금액 표에 승인일 합계와 명세서 금액을 함께 보여 준다 (§72.1)", async () => {
+  it("카드사별 표는 청구액을 대표로, 같은 기간 거래 반영·미수집을 함께 보여 준다 (§136 A안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
@@ -126,13 +126,17 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     renderPage();
 
     expect(await screen.findByRole("heading", { name: "카드사별 사용금액" })).toBeDefined();
-    const table = await screen.findByRole("table", { name: /카드사별 승인일 기준/ });
-    expect(within(table).getByText("3,464,173원")).toBeDefined();
-    expect(within(table).getByText("362,230원")).toBeDefined();
+    const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
+    // 대표 금액 = 청구액. 같은 기간(10-02~11-03)에 든 거래만 반영한다.
     expect(within(table).getByText("3,326,643원")).toBeDefined();
+    expect(within(table).getByText("3,464,173원")).toBeDefined();
     expect(within(table).getByText("2026-10-02 ~ 2026-11-03")).toBeDefined();
-    expect(within(table).getByText(/최근 수집 890,156원/)).toBeDefined();
-    expect(within(table).getByText(/최근 2026-10-21/)).toBeDefined();
+    // 3,326,643 − 3,464,173 = -137,530 — 기간이 같으므로 "미수집"이 의미를 갖는다.
+    expect(within(table).getByText("-137,530원")).toBeDefined();
+    // 이 달 명세서가 없는 카드사는 승인일 합계 + 최근 명세서 기간을 참고로 보여 준다.
+    expect(within(table).getByText("362,230원")).toBeDefined();
+    expect(within(table).getByText("승인일 기준")).toBeDefined();
+    expect(within(table).getAllByText(/최근 2026-09-03 ~ 2026-10-02/).length).toBeGreaterThan(0);
   });
 
   it("카드 명세서가 없으면 카드 금액 옆에 '추정' 배지를 붙인다 (이슈 #51)", async () => {
@@ -149,7 +153,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
 
     const badge = await screen.findByText("추정");
     expect(badge.getAttribute("title")).toBe("카드 명세서가 없어 승인일 기준으로 계산했습니다");
-    // A안: 명세서가 없으면 청구액·차이 행 자체가 없다.
+    // A안: 명세서가 없으면 청구액·거래 반영·미수집 행 자체가 없다.
     expect(screen.queryByText(/카드 청구액/)).toBeNull();
     expect(screen.queryByText(/기간 차이/)).toBeNull();
   });
@@ -171,9 +175,9 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     });
     renderPage();
 
-    // 명세서가 화면에 반영된 뒤(카드사별 표의 명세서 금액) 배지가 없음을 확인한다.
-    // 표는 카드 원장만으로 먼저 뜰 수 있다 — 명세서 금액은 조회가 끝난 뒤 채워지므로 기다린다.
-    const table = await screen.findByRole("table", { name: /카드사별 승인일 기준/ });
+    // 명세서가 화면에 반영된 뒤(카드사별 표의 청구액) 배지가 없음을 확인한다.
+    // 표는 카드 원장만으로 먼저 뜰 수 있다 — 청구액은 조회가 끝난 뒤 채워지므로 기다린다.
+    const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
     expect((await within(table).findAllByText("3,326,643원")).length).toBeGreaterThan(0);
     expect(screen.queryByText("추정")).toBeNull();
   });
@@ -213,9 +217,10 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(badge.getAttribute("title")).toBe("일부 카드사는 명세서가 없어 승인일 기준으로 계산했습니다");
     // 청구액 행은 명세서가 있는 카드사만의 합계다 — 라벨이 그 사실을 밝힌다.
     expect(within(summary).getByText("카드 청구액 (명세서, 일부)")).toBeDefined();
-    expect(within(summary).getByText("890,156원")).toBeDefined();
-    // 혼합 달에서는 "기간 차이"가 회사 범위 차이와 섞여 의미가 없다 — 보여 주지 않는다.
-    expect(within(summary).queryByText("차이 (기간 차이)")).toBeNull();
+    expect(within(summary).getAllByText("890,156원").length).toBeGreaterThan(0);
+    // 혼합 달은 명세서가 있는 카드사만의 부분 합계다 — 라벨이 그 사실을 밝힌다.
+    expect(within(summary).getByText("└ 거래 반영 (같은 기간, 일부)")).toBeDefined();
+    expect(within(summary).getByText("└ 미수집 (일부)")).toBeDefined();
     // "일부 추정"만 있고 전체 추정("추정")은 아니다.
     expect(within(summary).queryByText("추정")).toBeNull();
   });
@@ -248,10 +253,10 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
   });
 
   /*
-   * A안 — 명세서가 있는 달은 청구액을 지출 합계 아래에 함께 둔다(합계를 교체하지 않는다).
-   * 차이의 기준은 승인일 기준 **전체 행 합계**다(명세서 총액과 같은 구성).
+   * §136 A안 — 명세서는 하나의 데이터다. 청구액 아래에 같은 기간 거래 반영과
+   * 미수집(청구액 − 거래 반영)을 붙인다. 승인일 달력 월 합계와 섞지 않는다.
    */
-  it("명세서가 있으면 지출 합계 아래에 카드 청구액 행과 차이를 보여 준다 (A안)", async () => {
+  it("명세서가 있으면 청구액 아래에 같은 기간 거래 반영·미수집을 보여 준다 (§136 A안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
@@ -263,7 +268,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       ]);
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
-          rowKey: "k1", approvedAt: "2026-10-01", merchantName: "우아한형제들",
+          rowKey: "k1", approvedAt: "2026-10-05", merchantName: "우아한형제들",
           supplyExVat: 90_909, vat: 9_091, grossAmount: 100_000, expenseKind: "식비", cardCompany: "현대카드",
         },
       ]);
@@ -277,14 +282,15 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(await within(summary).findByText("카드 청구액 (명세서)")).toBeDefined();
     await waitFor(() => {
       expect(within(summary).getByText("130,000원")).toBeDefined();
-      // 승인일 합계 100,000원과 다르므로 차이 줄이 붙는다 — 명세서 130,000 − 승인일 100,000.
-      expect(within(summary).getByText("차이 (기간 차이)")).toBeDefined();
+      // 같은 기간(10-02~11-03) 거래는 100,000원, 미수집은 30,000원.
+      expect(within(summary).getByText("└ 거래 반영 (같은 기간)")).toBeDefined();
+      expect(within(summary).getByText("└ 미수집")).toBeDefined();
       expect(within(summary).getByText("30,000원")).toBeDefined();
     });
     expect(screen.queryByText("추정")).toBeNull();
   });
 
-  it("명세서 총액이 승인일 합계와 같으면 차이 줄을 생략한다 (A안)", async () => {
+  it("거래가 청구액과 같으면 미수집이 0원이다 (§136 A안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
@@ -296,11 +302,11 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       ]);
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
-          rowKey: "k1", approvedAt: "2026-10-01", merchantName: "통신요금",
+          rowKey: "k1", approvedAt: "2026-10-05", merchantName: "통신요금",
           supplyExVat: 36_364, vat: 3_636, grossAmount: 40_000, expenseKind: "주거/통신", subCategory: "통신비", cardCompany: "현대카드",
         },
         {
-          rowKey: "k2", approvedAt: "2026-10-02", merchantName: "동네마트",
+          rowKey: "k2", approvedAt: "2026-10-06", merchantName: "동네마트",
           supplyExVat: 54_546, vat: 5_454, grossAmount: 60_000, expenseKind: "식비", subCategory: "장보기", cardCompany: "현대카드",
         },
       ]);
@@ -310,13 +316,13 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
 
     const summary = await screen.findByLabelText("이 달 카드 카테고리별 합계");
     expect(await within(summary).findByText("카드 청구액 (명세서)")).toBeDefined();
-    // 지출 합계와 청구액이 같은 금액으로 두 번 보인다 — 합계를 교체하지 않는다는 뜻이다.
-    await waitFor(() => expect(within(summary).getAllByText("100,000원").length).toBe(2));
-    // 청구액 행이 확정된 뒤에 본다 — "아직 안 렌더됨"과 "정말 없음"을 구분한다.
-    expect(within(summary).queryByText(/차이/)).toBeNull();
+    // 지출 합계·청구액·거래 반영이 모두 100,000원이다 — 합계를 교체하지 않는다는 뜻이다.
+    await waitFor(() => expect(within(summary).getAllByText("100,000원").length).toBe(3));
+    expect(within(summary).getByText("└ 미수집")).toBeDefined();
+    expect(within(summary).getAllByText("0원").length).toBeGreaterThan(0);
   });
 
-  it("차이는 미분류·자산 이동까지 포함한 승인일 전체 합계 기준이다 (A안)", async () => {
+  it("미수집은 승인일 달력 월이 아니라 같은 기간 거래 합계 기준이다 (§136 A안)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
@@ -328,15 +334,15 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       ]);
       if (path.includes("/assets/card-imports")) return apiResponse([
         {
-          rowKey: "k1", approvedAt: "2026-10-01", merchantName: "통신요금",
+          rowKey: "k1", approvedAt: "2026-10-05", merchantName: "통신요금",
           supplyExVat: 22_727, vat: 2_273, grossAmount: 25_000, expenseKind: "주거/통신", subCategory: "통신비", cardCompany: "현대카드",
         },
         {
-          rowKey: "k2", approvedAt: "2026-10-01", merchantName: "우아한형제들",
+          rowKey: "k2", approvedAt: "2026-10-06", merchantName: "우아한형제들",
           supplyExVat: 27_273, vat: 2_727, grossAmount: 30_000, expenseKind: "식비", subCategory: "장보기", cardCompany: "현대카드",
         },
         {
-          rowKey: "k3", approvedAt: "2026-10-02", merchantName: "미분류상점",
+          rowKey: "k3", approvedAt: "2026-10-07", merchantName: "미분류상점",
           supplyExVat: 40_909, vat: 4_091, grossAmount: 45_000, expenseKind: "", cardCompany: "현대카드",
         },
       ]);
@@ -346,9 +352,10 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
 
     const summary = await screen.findByLabelText("이 달 카드 카테고리별 합계");
     expect(await within(summary).findByText("카드 청구액 (명세서)")).toBeDefined();
-    // 지출 합계(55,000)와 청구액(55,000)은 같지만, 승인일 전체 합계(100,000)와는 다르다.
+    // 지출 합계(미분류 제외 55,000)와 청구액(55,000)은 같다. 거래 반영은 미분류까지 100,000.
     await waitFor(() => expect(within(summary).getAllByText("55,000원").length).toBe(2));
-    expect(within(summary).getByText("차이 (기간 차이)")).toBeDefined();
+    expect(within(summary).getByText("└ 거래 반영 (같은 기간)")).toBeDefined();
+    expect(within(summary).getByText("└ 미수집")).toBeDefined();
     expect(within(summary).getByText("-45,000원")).toBeDefined();
   });
 

@@ -40,6 +40,14 @@ function monthsAgo(month: string, back: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
+/** YYYY-MM 의 다음 달. (예: 2026-12 → 2027-01) */
+function monthsAfter(month: string): string {
+  const year = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  const date = new Date(year, m, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
 /**
  * 이슈 #46 — 미분류 검색의 두 버튼 아이콘.
  *
@@ -85,13 +93,16 @@ interface CardExpensesPageProps {
   onOpenSettings: () => void;
 }
 
-/** §72.1 카드사별 승인일 합계 + 이 달/최근 명세서 비교 행. */
+/** §136 A안 카드사별 행 — 명세서(청구액)를 헤더로, 같은 기간 거래를 내용으로 둔다. */
 interface CardCompanyRow {
   company: string;
   count: number;
   gross: number;
   statement?: CardStatement;
   recentStatement?: CardStatement;
+  /** 명세서 이용기간 안의 거래 건수·합계. 조회 전·실패면 undefined. */
+  periodCount?: number;
+  periodGross?: number;
 }
 
 /**
@@ -160,7 +171,7 @@ export function CardExpensesPage({
       });
   }, [month]);
 
-  // §72 명세서가 있으면 승인일 기준 합계와 함께 명세서 금액을 보여 준다.
+  // §72·§136 명세서가 있으면 청구액을 대표로 보여 준다.
   // 선택한 달에 명세서가 없을 때를 대비해 최근 3개월치를 함께 읽는다.
   const [statements, setStatements] = useState<CardStatement[]>([]);
   /**
@@ -168,6 +179,15 @@ export function CardExpensesPage({
    * 없는 근거로 "추정" 배지를 띄우게 된다. 실패면 배지를 그리지 않는다.
    */
   const [statementStatus, setStatementStatus] = useState<SurfaceStatus>("loading");
+  /**
+   * §136 A안: 명세서 이용기간은 달을 넘는다(예: 11-03~12-02). 선택한 달 행만으로는
+   * "같은 기간 거래 반영"이 과소 계산되므로, 기간이 걸친 다음 달 행을 추가로 읽어 둔다.
+   */
+  const [periodRowsByMonth, setPeriodRowsByMonth] = useState<{
+    month: string;
+    rows: Record<string, CardImportRowFull[]>;
+  } | null>(null);
+  const [periodRowsStatus, setPeriodRowsStatus] = useState<SurfaceStatus>("loading");
   useEffect(() => {
     let cancelled = false;
     const from = monthsAgo(month, 2);
@@ -399,6 +419,44 @@ export function CardExpensesPage({
     [statements, month],
   );
   /**
+   * §136 A안: 명세서 이용기간이 다음 달로 이어지면 그 달의 거래 행을 추가로 읽는다.
+   * 필요한 달이 없으면 요청하지 않는다(대부분의 달은 추가 호출 0회).
+   * 실패하면 빈 값으로 두고 "미수집"을 계산하지 않는다 — 없는 근거로 숫자를 만들지 않는다.
+   */
+  useEffect(() => {
+    const need = new Set<string>();
+    for (const s of monthStatements) {
+      if (s.kind !== "billing" || s.totalAmount <= 0) continue;
+      const endMonth = s.periodEnd.slice(0, 7);
+      let cursor = monthsAfter(month);
+      while (cursor <= endMonth) {
+        need.add(cursor);
+        cursor = monthsAfter(cursor);
+      }
+    }
+    if (need.size === 0) {
+      setPeriodRowsByMonth({ month, rows: {} });
+      setPeriodRowsStatus("ready");
+      return;
+    }
+    let cancelled = false;
+    setPeriodRowsStatus("loading");
+    Promise.all([...need].map((m) => listCardImports(m).then((rows) => [m, rows] as const)))
+      .then((entries) => {
+        if (cancelled) return;
+        setPeriodRowsByMonth({ month, rows: Object.fromEntries(entries) });
+        setPeriodRowsStatus("ready");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPeriodRowsByMonth({ month, rows: {} });
+        setPeriodRowsStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [month, monthStatements]);
+  /**
    * 이슈 #51·#56 — 이 달 카드 금액의 근거.
    * 서버(MonthlyExpenseTotals)와 같은 규칙을 쓴다: 카드사마다 그 카드사의 billing 명세서가
    * 있으면 명세서, 없으면 그 카드사의 승인일 합계. 전부 명세서면 "statement", 전부
@@ -421,23 +479,26 @@ export function CardExpensesPage({
     return statementCompanies.size === companies.size ? "statement" : "mixed";
   })();
   /**
-   * A안: 이 달 billing 명세서의 **청구액 합계**. 승인일 합계와는 기간이 달라 금액이
-   * 다를 수 있으므로 합계를 교체하지 않고 두 숫자를 라벨로 구분해 함께 보여 준다.
-   * 저장하지 않고 명세서 목록에서 매번 재계산한다(§34.6 — 저장값은 행 편집과 어긋난다).
+   * §136 A안: 이 달 billing 명세서의 **청구액 합계**. 명세서는 하나의 데이터이므로
+   * 대표 금액은 청구액이고, 거래 행은 "같은 기간 반영액"으로 그 아래 붙인다.
    */
   const statementBillingTotal = useMemo(
     () => monthStatements.filter((s) => s.kind === "billing").reduce((acc, s) => acc + s.totalAmount, 0),
     [monthStatements],
   );
-  /**
-   * 차이의 기준은 **승인일 기준 전체 행 합계**다 — 명세서 총액도 미분류·자산 이동 행을
-   * 포함하므로, "지출 합계(자산 이동 제외)"와 비교하면 분류 제외분이 기간 차이로 섞인다.
-   */
-  const cardGrossTotal = useMemo(
-    () => (cardRows ?? []).reduce((acc, r) => acc + r.grossAmount, 0),
-    [cardRows],
-  );
-  const statementBillingDiff = statementBillingTotal - cardGrossTotal;
+  /** 선택한 달 행 + 명세서 기간이 걸친 다음 달 행. 다른 달의 잔여 값은 쓰지 않는다. */
+  const periodRows = useMemo(() => {
+    if (!periodRowsByMonth || periodRowsByMonth.month !== month) return cardRows ?? [];
+    const extra = Object.values(periodRowsByMonth.rows).flat();
+    if (extra.length === 0) return cardRows ?? [];
+    // 같은 거래가 두 달 응답에 겹쳐 오더라도 한 번만 센다(자연키 = rowKey).
+    const merged = new Map<string, CardImportRowFull>();
+    for (const r of [...(cardRows ?? []), ...extra]) merged.set(r.rowKey, r);
+    return [...merged.values()];
+  }, [cardRows, periodRowsByMonth, month]);
+  /** 이번 달 기준으로 실제 사용할 수 있는 기간 행 조회 상태. */
+  const periodStatus: SurfaceStatus =
+    periodRowsByMonth && periodRowsByMonth.month === month ? periodRowsStatus : "loading";
   const latestStatementByCompany = useMemo(() => {
     const map = new Map<string, CardStatement>();
     for (const s of statements) {
@@ -451,7 +512,7 @@ export function CardExpensesPage({
     return map;
   }, [statements]);
 
-  /** §72.1 카드사별 승인일 합계 + 명세서 금액 비교. 승인일 합계는 카드 목록에서 직접 계산한다. */
+  /** §136 A안 카드사별 행 — 명세서(청구액)가 헤더, 같은 기간 거래가 내용이다. */
   const cardCompanySummary = useMemo(() => {
     const map = new Map<string, CardCompanyRow>();
     for (const r of cardRows ?? []) {
@@ -474,58 +535,63 @@ export function CardExpensesPage({
         row.recentStatement = recent;
       }
     }
-    return [...map.values()].sort((a, b) => b.gross - a.gross || a.company.localeCompare(b.company));
-  }, [cardRows, monthStatements, latestStatementByCompany]);
-
-  const lastApprovedByCompany = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of cardRows ?? []) {
-      const company = r.cardCompany || "미확인";
-      const current = map.get(company) ?? "";
-      if (r.approvedAt > current) {
-        map.set(company, r.approvedAt);
+    /*
+     * 명세서 기간 안의 거래 행 합계. 기간이 다음 달로 이어지면 그 달 행까지 포함한다.
+     * 카드 원장·추가 조회가 끝나지 않았거나 실패하면 값을 만들지 않는다 —
+     * "미수집"을 거짓으로 계산하지 않는다.
+     */
+    const rowsSettled = cardStatus === "ready" || cardStatus === "empty";
+    if (rowsSettled && periodStatus === "ready") {
+      for (const row of map.values()) {
+        if (!row.statement) continue;
+        const { periodStart, periodEnd } = row.statement;
+        const inPeriod = periodRows.filter(
+          (r) => (r.cardCompany || "미확인") === row.company
+            && r.approvedAt >= periodStart && r.approvedAt <= periodEnd,
+        );
+        row.periodCount = inPeriod.length;
+        row.periodGross = inPeriod.reduce((acc, r) => acc + r.grossAmount, 0);
       }
     }
-    return map;
-  }, [cardRows]);
+    return [...map.values()].sort((a, b) => b.gross - a.gross || a.company.localeCompare(b.company));
+  }, [cardRows, cardStatus, monthStatements, latestStatementByCompany, periodRows, periodStatus]);
+
+  /**
+   * 명세서가 있는 카드사의 "같은 기간 거래 반영" 합계.
+   * 명세서 행이 하나라도 계산 전이면 null — 부분 합계를 총계처럼 보여 주지 않는다.
+   */
+  const statementPeriodGross = useMemo(() => {
+    const withStatement = cardCompanySummary.filter((row) => row.statement);
+    if (withStatement.length === 0) return null;
+    if (withStatement.some((row) => row.periodGross == null)) return null;
+    return withStatement.reduce((acc, row) => acc + (row.periodGross ?? 0), 0);
+  }, [cardCompanySummary]);
 
   const MUTED_STYLE: CSSProperties = { color: "var(--af-muted-foreground)", fontSize: 12 };
 
-  /** §72.1 카드사별 표 — 승인일 합계 아래에 건수·최근 승인일을 붙인다. */
+  /**
+   * §136 A안 카드사별 표 — 명세서는 하나의 데이터다.
+   * 금액 = 청구액(명세서가 없으면 승인일 합계), 그 아래 같은 기간 거래 반영·미수집.
+   * 두 기준을 나란히 두던 "승인일 기준 / 명세서 금액 / 차이" 열은 없앴다.
+   */
   const companyColumns: AfListColumn<CardCompanyRow>[] = [
     { key: "company", header: "카드사", mobile: "primary", render: (row) => row.company },
     {
-      key: "gross",
-      header: "승인일 기준",
+      key: "amount",
+      header: "금액",
       numeric: true,
       mobile: "value",
       render: (row) => (
         <>
-          {formatKrwExact(row.gross)}
-          <div style={MUTED_STYLE}>
-            {row.count}건 · 최근 {lastApprovedByCompany.get(row.company) || "-"}
-          </div>
-        </>
-      ),
-    },
-    {
-      key: "statement",
-      header: "명세서 금액",
-      numeric: true,
-      mobile: "meta",
-      /* 한 줄만 쓴다 — 금액 + <br/> + 기간으로 3줄이 되면 행이 76px 까지 커진다(F3). */
-      render: (row) => (
-        <>
-          {row.statement ? formatKrwExact(row.statement.totalAmount) : "-"}
-          {!row.statement && row.recentStatement ? (
-            <div style={MUTED_STYLE}>최근 수집 {formatKrwExact(row.recentStatement.totalAmount)}</div>
-          ) : null}
+          {formatKrwExact(row.statement ? row.statement.totalAmount : row.gross)}
+          {/* 명세서가 없는 카드사만 근거를 밝힌다 — 있는 행은 헤더와 이용기간이 설명한다. */}
+          {row.statement ? null : <div style={MUTED_STYLE}>승인일 기준</div>}
         </>
       ),
     },
     {
       key: "period",
-      header: "명세서 이용기간",
+      header: "이용기간",
       mobile: "meta",
       render: (row) => {
         if (row.statement) return `${row.statement.periodStart} ~ ${row.statement.periodEnd}`;
@@ -535,11 +601,31 @@ export function CardExpensesPage({
       },
     },
     {
-      key: "diff",
-      header: "차이 (명세서−승인일)",
+      key: "reflected",
+      header: "거래 반영",
       numeric: true,
       mobile: "meta",
-      render: (row) => (row.statement ? formatKrwExact(row.statement.totalAmount - row.gross) : "-"),
+      render: (row) => {
+        if (!row.statement) return "-";
+        if (row.periodGross == null) return "-";
+        return (
+          <>
+            {formatKrwExact(row.periodGross)}
+            <div style={MUTED_STYLE}>{row.periodCount ?? 0}건 · 같은 기간</div>
+          </>
+        );
+      },
+    },
+    {
+      key: "uncollected",
+      header: "미수집",
+      numeric: true,
+      mobile: "meta",
+      render: (row) => (
+        row.statement && row.periodGross != null
+          ? formatKrwExact(row.statement.totalAmount - row.periodGross)
+          : "-"
+      ),
     },
   ];
 
@@ -622,7 +708,7 @@ export function CardExpensesPage({
         ]}
       />
 
-      {/* §72.1: 카드사별 승인일 합계와 명세서 금액을 한 표에서 비교한다. */}
+      {/* §136 A안: 명세서(청구액)를 하나의 데이터로 두고, 같은 기간 거래를 그 아래 붙인다. */}
       <section aria-labelledby="h-card-companies" style={{ marginBottom: 32 }}>
         <Typography.Title level={2} id="h-card-companies" style={{ fontSize: 18, margin: 0, marginBottom: 16 }}>
           카드사별 사용금액
@@ -633,23 +719,27 @@ export function CardExpensesPage({
           ) : (
             <AfListTable
               /* caption 문구 그대로 — 표의 접근 이름이다. */
-              ariaLabel={`${month} 카드사별 승인일 기준 합계와 명세서 금액 비교`}
+              ariaLabel={`${month} 카드사별 청구액과 같은 기간 거래 반영`}
               rows={cardCompanySummary}
               rowKey={(row) => row.company}
               columns={companyColumns}
-              /* 모바일에서는 명세서 금액·차이가 meta 로 clip 된다 — 2행이 비교를 보여 준다.
-               * "최근 수집" 이 아니라 "최근" 을 쓴다: 금액 셀의 문구와 겹치지 않게(테스트 :120). */
+              /* 모바일 2행 — 잘려도 핵심 숫자(미수집)가 먼저 보이게 순서를 둔다. */
               rowSubtitle={(row) =>
                 row.statement
-                  ? `명세서 ${formatKrwExact(row.statement.totalAmount)} · 차이 ${formatKrwExact(row.statement.totalAmount - row.gross)}`
+                  ? `${
+                      row.periodGross == null
+                        ? "미수집 계산 중"
+                        : `미수집 ${formatKrwExact(row.statement.totalAmount - row.periodGross)}`
+                    } · 반영 ${row.periodCount ?? 0}건 · ${row.statement.periodStart.slice(5)}~${row.statement.periodEnd.slice(5)}`
                   : row.recentStatement
-                    ? `명세서 없음 · 최근 ${formatKrwExact(row.recentStatement.totalAmount)}`
-                    : "명세서 없음"
+                    ? `명세서 없음 · 승인일 기준 · 최근 ${row.recentStatement.periodStart} ~ ${row.recentStatement.periodEnd}`
+                    : "명세서 없음 · 승인일 기준"
               }
             />
           )}
           <Typography.Text type="secondary" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
-            명세서 금액은 이용기간 시작 월이 {month}인 정기 청구서 기준입니다. 해당 월 명세서가 없으면 가장 최근에 수집한 명세서를 참고용으로 표시합니다.
+            청구액은 이용기간 시작 월이 {month}인 정기 청구서 총액입니다. 거래 반영은 같은 기간에 저장된 거래 행 합계이고,
+            미수집은 두 값의 차이입니다(할부·취소·연회비 등이 섞일 수 있음). 해당 월 명세서가 없으면 승인일 기준 합계로 표시합니다.
           </Typography.Text>
         </Card>
       </section>
@@ -860,8 +950,8 @@ export function CardExpensesPage({
                      * 이슈 #51: 명세서가 없는 달은 승인일 합계로 계산한 값이다 — 숨기지 않고
                      * "추정"으로 표시한다. 이슈 #56: 일부 카드사만 명세서가 없으면 "일부 추정".
                      * 전부 명세서면 배지 없이 기존 표기를 유지하고, 청구액은 바로 아래
-                     * "카드 청구액 (명세서)" 행과 카드사별 표의 "명세서 금액" 열이 보여 준다
-                     * (A안 — 합계를 교체하지 않는다).
+                     * "카드 청구액 (명세서)" 행과 카드사별 표의 "금액" 열이 보여 준다
+                     * (§136 A안 — 청구액과 같은 기간 거래를 한 데이터로 묶는다).
                      */}
                     {cardSource === "approval" || cardSource === "mixed" ? (
                       <span
@@ -879,8 +969,8 @@ export function CardExpensesPage({
                   <span style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{formatKrwExact(cardSpendingTotal)}</span>
                 </div>
                 {/*
-                 * A안: 명세서가 있는 달은 청구액을 **지출 합계 바로 아래**에 함께 둔다.
-                 * 두 숫자의 의미(승인일 vs 명세서 이용기간)가 달라 합계를 교체하지 않는다.
+                 * §136 A안: 명세서는 하나의 데이터다. 청구액 아래에 **같은 기간** 거래 반영과
+                 * 미수집(청구액 − 거래 반영)을 붙인다. 승인일 합계(달력 월)와 섞지 않는다.
                  * 이슈 #56: 일부 카드사만 명세서면 그 부분 합계임을 라벨에 "일부"로 밝힌다.
                  */}
                 {cardSource === "statement" || cardSource === "mixed" ? (
@@ -889,7 +979,7 @@ export function CardExpensesPage({
                       <Typography.Text
                         type="secondary"
                         style={{ fontSize: 12, minWidth: 0, overflow: "hidden", wordBreak: "keep-all" }}
-                        title="카드사 명세서 이용기간 총액입니다. 승인일 기준 합계와 기간이 달라 금액이 다를 수 있습니다."
+                        title="카드사 명세서 이용기간 총액입니다."
                       >
                         {cardSource === "mixed" ? "카드 청구액 (명세서, 일부)" : "카드 청구액 (명세서)"}
                       </Typography.Text>
@@ -900,28 +990,48 @@ export function CardExpensesPage({
                         {formatKrwExact(statementBillingTotal)}
                       </Typography.Text>
                     </div>
-                    {/*
-                     * 차이는 승인일 합계 **전체**와 명세서 총액을 비교한 값이다. 혼합 달에는
-                     * 명세서가 없는 카드사의 승인액까지 섞여 "기간 차이"로 읽을 수 없으므로
-                     * 전부 명세서인 달에서만 보여 준다.
-                     */}
-                    {cardSource === "statement" && statementBillingDiff !== 0 ? (
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, paddingLeft: 12 }}>
-                        <Typography.Text
-                          type="secondary"
-                          style={{ fontSize: 12, minWidth: 0, overflow: "hidden", wordBreak: "keep-all" }}
-                          title="승인일 기준 합계(미분류·자산 이동 포함)와 명세서 총액의 차이입니다."
-                        >
-                          차이 (기간 차이)
-                        </Typography.Text>
-                        <Typography.Text
-                          type="secondary"
-                          style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
-                        >
-                          {formatKrwExact(statementBillingDiff)}
+                    {statementPeriodGross != null ? (
+                      <>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, paddingLeft: 12 }}>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12, minWidth: 0, overflow: "hidden", wordBreak: "keep-all" }}
+                            title="명세서 이용기간 안에 저장된 거래 행 합계입니다."
+                          >
+                            {cardSource === "mixed" ? "└ 거래 반영 (같은 기간, 일부)" : "└ 거래 반영 (같은 기간)"}
+                          </Typography.Text>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+                          >
+                            {formatKrwExact(statementPeriodGross)}
+                          </Typography.Text>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, paddingLeft: 12 }}>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12, minWidth: 0, overflow: "hidden", wordBreak: "keep-all" }}
+                            title="청구액 − 같은 기간 거래 반영. 할부·취소·연회비 등이 섞일 수 있습니다."
+                          >
+                            {cardSource === "mixed" ? "└ 미수집 (일부)" : "└ 미수집"}
+                          </Typography.Text>
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+                          >
+                            {formatKrwExact(statementBillingTotal - statementPeriodGross)}
+                          </Typography.Text>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ paddingLeft: 12 }}>
+                        <Typography.Text type="secondary" style={{ fontSize: 12, wordBreak: "keep-all" }}>
+                          {periodStatus === "loading"
+                            ? "같은 기간 거래를 불러오는 중…"
+                            : "같은 기간 거래를 불러오지 못해 미수집을 계산하지 않았습니다."}
                         </Typography.Text>
                       </div>
-                    ) : null}
+                    )}
                   </>
                 ) : null}
                 {cardFixedTotal > 0 ? (
