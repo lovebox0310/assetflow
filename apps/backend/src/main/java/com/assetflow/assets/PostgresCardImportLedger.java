@@ -72,6 +72,15 @@ public class PostgresCardImportLedger implements CardImportLedger {
     }
 
     @Override
+    public List<ImportedRow> inRange(String fromDate, String toDate) {
+        return jdbc.query(SELECT_COLUMNS + """
+                WHERE user_id = ? AND approved_at >= ? AND approved_at <= ?
+                ORDER BY approved_at, id
+                """, PostgresCardImportLedger::map, userId,
+                java.sql.Date.valueOf(fromDate), java.sql.Date.valueOf(toDate));
+    }
+
+    @Override
     public List<ImportedRow> byBusinessNo(String businessNo) {
         if (businessNo == null || businessNo.isBlank()) {
             return List.of();

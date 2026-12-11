@@ -245,22 +245,29 @@ test.describe("카드내역 모바일", () => {
   });
 
   /**
-   * A안: 명세서가 있는 달은 승인일 합계를 교체하지 않고 청구액을 함께 보여 준다.
+   * §136 A안: 명세서는 하나의 데이터다 — 청구액 아래에 같은 기간 거래 반영·미수집을 둔다.
    * 목은 현대만 billing 이고 삼성은 detail 뿐이다 — 이슈 #56 의 카드사별 판단으로는
-   * "일부 추정" 달이므로 라벨에 "일부"가 붙고 기간 차이 줄은 숨긴다.
-   * 320 에서 청구액 줄이 보이고, 문서 넘침 0, 금액은 한 줄(nowrap)로 남는다.
+   * "일부 추정" 달이므로 라벨에 "일부"가 붙는다.
+   * 320 에서 청구액·거래 반영 줄이 보이고, 문서 넘침 0, 금액은 한 줄(nowrap)로 남는다.
    */
-  test("명세서 청구액 행 — 320 에서 보이고 넘침 0, 금액 nowrap (A안)", async ({ page }) => {
+  test("명세서 청구액·거래 반영 행 — 320 에서 보이고 넘침 0, 금액 nowrap (§136 A안)", async ({ page }) => {
     await openCardExpenses(page, 320, 800);
 
     const summary = page.getByRole("group", { name: "이 달 카드 카테고리별 합계" });
     await expect(summary.getByText("카드 청구액 (명세서, 일부)")).toBeVisible();
+    // 사용자가 보는 대표 값은 카드사를 모두 합친 하나의 숫자다 (§136).
+    const hero = page.getByRole("group", { name: "이번 달 카드 합계" });
+    await expect(hero.getByText("이번 달 카드 사용액 (일부 추정)")).toBeVisible();
+    await expect(hero.getByText("458,700원")).toBeVisible();
     // 목의 현대카드 billing 412,300원.
     const amount = summary.getByText("412,300원");
     await expect(amount).toBeVisible();
-    // 혼합 달은 승인일 합계와 회사 범위가 달라 "기간 차이"를 보여 주지 않는다.
-    await expect(summary.getByText("차이 (기간 차이)")).toHaveCount(0);
+    // 명세서가 있는 카드사만의 "같은 기간" 거래 반영·미수집이다.
+    await expect(summary.getByText("└ 거래 반영 (같은 기간, 일부)")).toBeVisible();
+    await expect(summary.getByText("└ 미수집 (일부)")).toBeVisible();
     await expect(summary.getByText("일부 추정")).toBeVisible();
+    // 예전의 "기간 차이" 라벨은 사라졌다 — 두 기준을 나란히 두지 않는다.
+    await expect(summary.getByText("차이 (기간 차이)")).toHaveCount(0);
 
     const style = await amount.evaluate((el) => {
       const s = getComputedStyle(el);

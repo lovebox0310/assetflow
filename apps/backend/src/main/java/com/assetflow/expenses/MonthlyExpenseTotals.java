@@ -95,13 +95,13 @@ public class MonthlyExpenseTotals {
             if (!BILLING.equals(s.kind())) {
                 continue;
             }
-            statementByCompany.merge(companyOf(s.cardCompany()), s.totalAmount(), Long::sum);
+            statementByCompany.merge(companyKey(s.cardCompany()), s.totalAmount(), Long::sum);
             statementCount += 1;
         }
 
         Map<String, Long> approvalByCompany = new LinkedHashMap<>();
         for (CardImportLedger.ImportedRow r : cardLedger.inMonth(month)) {
-            approvalByCompany.merge(companyOf(r.cardCompany()), r.grossAmount(), Long::sum);
+            approvalByCompany.merge(companyKey(r.cardCompany()), r.grossAmount(), Long::sum);
         }
 
         // 카드사 집합 = 명세서 카드사 ∪ 승인일 카드사. 승인액이 0 인 카드사도 키가 있으면 센다.
@@ -123,7 +123,7 @@ public class MonthlyExpenseTotals {
                 cardSpend += approvalByCompany.getOrDefault(company, 0L);
             }
         }
-        String cardSource = sourceOf(companies.size(), statementCompanies);
+        String cardSource = cardSourceOf(companies.size(), statementCompanies);
 
         long itemSpend = 0;
         long essential = 0;
@@ -146,15 +146,15 @@ public class MonthlyExpenseTotals {
      *   <li>그 외(일부만 명세서) → mixed</li>
      * </ul>
      */
-    private static String sourceOf(int companyCount, int statementCompanies) {
+    public static String cardSourceOf(int companyCount, int statementCompanies) {
         if (companyCount == 0 || statementCompanies == 0) {
             return CARD_SOURCE_APPROVAL;
         }
         return statementCompanies == companyCount ? CARD_SOURCE_STATEMENT : CARD_SOURCE_MIXED;
     }
 
-    /** 카드사 이름이 비면 하나의 묶음("미확인")으로 센다 — 업로드 규칙과 같은 표기. */
-    private static String companyOf(String cardCompany) {
+    /** 카드사 이름이 비면 하나의 묶음("미확인")으로 센다 — 업로드 규칙과 같은 표기(§136 이 재사용한다). */
+    public static String companyKey(String cardCompany) {
         return cardCompany == null || cardCompany.isBlank() ? UNKNOWN_CARD_COMPANY : cardCompany;
     }
 }

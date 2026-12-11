@@ -64,6 +64,12 @@ public interface CardImportLedger {
     /** 승인일이 해당 월(YYYY-MM)인 행 — 지출 화면의 "가져온 카드내역" 표용 (§42). */
     List<ImportedRow> inMonth(String month);
 
+    /**
+     * 승인일이 {@code fromDate}~{@code toDate}(YYYY-MM-DD, 양끝 포함)인 행.
+     * §136 B안: 명세서 이용기간(달을 넘김) 안의 거래를 한 번에 읽어 서버에서 합산한다.
+     */
+    List<ImportedRow> inRange(String fromDate, String toDate);
+
     /** 사업자번호가 같은 행 — 사용자 사업자번호 규칙의 공유 여부 판단용 (§67). */
     List<ImportedRow> byBusinessNo(String businessNo);
 
