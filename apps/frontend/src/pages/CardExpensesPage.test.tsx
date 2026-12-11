@@ -137,6 +137,46 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(within(table).getByText("362,230원")).toBeDefined();
     expect(within(table).getByText("승인일 기준")).toBeDefined();
     expect(within(table).getAllByText(/최근 2026-09-03 ~ 2026-10-02/).length).toBeGreaterThan(0);
+    // 표시된 카드사 금액을 모두 합친 값이 상단 대표 숫자다(명세서+승인일 혼합 → "일부 추정").
+    const hero = screen.getByRole("group", { name: "이번 달 카드 합계" });
+    expect(within(hero).getByText("이번 달 카드 사용액 (일부 추정)")).toBeDefined();
+    expect(within(hero).getByText("3,688,873원")).toBeDefined();
+  });
+
+  it("상단 합계는 모든 카드사의 청구액을 합친 하나의 숫자다 (§136)", async () => {
+    stubFetch((path) => {
+      if (path.includes("/card-imports/row-keys")) return apiResponse([]);
+      if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
+      if (path.includes("/card-imports/statements")) return apiResponse([
+        {
+          id: 1, cardCompany: "현대카드", kind: "billing", usageMonth: "2026-10",
+          periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 300_000,
+        },
+        {
+          id: 2, cardCompany: "삼성카드", kind: "billing", usageMonth: "2026-10",
+          periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 200_000,
+        },
+      ]);
+      if (path.includes("/assets/card-imports")) return apiResponse([
+        {
+          rowKey: "h1", approvedAt: "2026-10-05", merchantName: "현대가맹점",
+          supplyExVat: 200_000, vat: 20_000, grossAmount: 220_000, expenseKind: "식비", cardCompany: "현대카드",
+        },
+        {
+          rowKey: "s1", approvedAt: "2026-10-06", merchantName: "삼성가맹점",
+          supplyExVat: 100_000, vat: 10_000, grossAmount: 110_000, expenseKind: "식비", cardCompany: "삼성카드",
+        },
+      ]);
+      return apiResponse({}, false, 500);
+    });
+    renderPage();
+
+    const hero = await screen.findByRole("group", { name: "이번 달 카드 합계" });
+    expect(within(hero).getByText("이번 달 카드 청구액")).toBeDefined();
+    // 300,000 + 200,000 — 카드사별 금액을 합친 하나의 숫자.
+    expect(within(hero).getByText("500,000원")).toBeDefined();
+    // 같은 기간 거래 반영 합계와 미수집도 한 줄로 합쳐 보여 준다.
+    expect(within(hero).getByText("거래 반영 330,000원 · 미수집 170,000원")).toBeDefined();
   });
 
   it("카드 명세서가 없으면 카드 금액 옆에 '추정' 배지를 붙인다 (이슈 #51)", async () => {

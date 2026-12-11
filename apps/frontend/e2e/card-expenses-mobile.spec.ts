@@ -255,6 +255,10 @@ test.describe("카드내역 모바일", () => {
 
     const summary = page.getByRole("group", { name: "이 달 카드 카테고리별 합계" });
     await expect(summary.getByText("카드 청구액 (명세서, 일부)")).toBeVisible();
+    // 사용자가 보는 대표 값은 카드사를 모두 합친 하나의 숫자다 (§136).
+    const hero = page.getByRole("group", { name: "이번 달 카드 합계" });
+    await expect(hero.getByText("이번 달 카드 사용액 (일부 추정)")).toBeVisible();
+    await expect(hero.getByText("458,700원")).toBeVisible();
     // 목의 현대카드 billing 412,300원.
     const amount = summary.getByText("412,300원");
     await expect(amount).toBeVisible();
