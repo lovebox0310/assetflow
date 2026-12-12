@@ -185,6 +185,16 @@ export function listCardCompanyGroups(from: string, to: string): Promise<CardCom
   return apiFetch<CardCompanyGroup[]>(`/api/v1/assets/card-imports/by-card?${query}`);
 }
 
+/**
+ * §136 후속 — 대시보드 "카드별 본인·가족" 차트용 월 범위.
+ * `by-card`(달력 월 승인일 합계)와 달리 **명세서 이용기간** 기준이라 카드내역 화면과 숫자가 맞는다.
+ * 명세서가 있는 카드사는 청구액을 기간 내 거래 비율로 본인/가족에 배분한 값이다.
+ */
+export function listCardUsageMonthly(from: string, to: string): Promise<CardCompanyGroup[]> {
+  const query = new URLSearchParams({ from, to }).toString();
+  return apiFetch<CardCompanyGroup[]>(`/api/v1/assets/card-usage/monthly?${query}`);
+}
+
 /** §72 카드 명세서 요약 — 월별 금액을 명세서 이용기간 총액으로 표시한다. */
 export interface CardStatement {
   id: number;

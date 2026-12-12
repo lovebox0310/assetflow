@@ -67,7 +67,7 @@ function route(path: string): Response | Promise<Response> {
     ]);
   }
   // 카드사·소유 구분별 월별 집계
-  if (path.includes("/card-imports/by-card")) {
+  if (path.includes("/card-usage/monthly")) {
     return apiResponse([
       { month: monthKey(1), cardCompany: "현대카드", memberRelation: "본인", count: 3, grossAmount: 100_000 },
       { month: monthKey(1), cardCompany: "현대카드", memberRelation: "가족", count: 2, grossAmount: 80_000 },

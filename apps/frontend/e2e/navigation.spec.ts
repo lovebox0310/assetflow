@@ -33,6 +33,7 @@ async function mockApi(page: Page) {
     if (pathname === "/api/v1/dashboard/monthly-income") return ok([]);
     if (pathname === "/api/v1/assets/card-imports/monthly-categories") return ok([]);
     if (pathname === "/api/v1/assets/card-imports/by-card") return ok([]);
+    if (pathname === "/api/v1/assets/card-usage/monthly") return ok([]);
     if (pathname === "/api/v1/settings")
       return ok({ targetMonths: 6, emergencyAvgMonths: 3, emergencyAccountIds: [], emergencyCategories: [] });
 

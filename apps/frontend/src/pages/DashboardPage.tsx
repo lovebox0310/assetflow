@@ -32,7 +32,7 @@ import {
 } from "../dashboard/metrics";
 import { CashAccountCards } from "../dashboard/CashAccountCards";
 import { buildExpenseTrend, lastMonthsRange, monthsBetween } from "../dashboard/expenseTrend";
-import { listCardCompanyGroups, listMonthlyCategoryTotals, type CardCompanyGroup, type MonthlyCategoryTotal } from "../api/cardImportApi";
+import { listCardUsageMonthly, listMonthlyCategoryTotals, type CardCompanyGroup, type MonthlyCategoryTotal } from "../api/cardImportApi";
 import { CardCompanyChart } from "../components/CardCompanyChart";
 import { getSettings, type UserSettings } from "../api/settingsApi";
 import { DEFAULT_EMERGENCY_CATEGORIES } from "../data/expenseCategories";
@@ -268,7 +268,8 @@ export function DashboardPage({ onLogout, onOpenAssets, onOpenExpenses, onOpenSe
 
   const loadCardGroups = useCallback((from: string, to: string) => {
     setCardGroupsStatus("loading");
-    listCardCompanyGroups(from, to)
+    // §136 후속: 카드내역과 같은 명세서 기간 기준으로 읽는다(달력 월 승인일 합계가 아니다).
+    listCardUsageMonthly(from, to)
       .then((rows) => {
         setCardGroups(rows);
         setCardGroupsStatus(rows.length === 0 ? "empty" : "ready");

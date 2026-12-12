@@ -42,7 +42,7 @@ export async function mockDashboardApi(page: Page) {
     if (pathname === "/api/v1/assets/card-imports/monthly-categories") {
       return route.fulfill({ json: monthlyCategoriesResponse() });
     }
-    if (pathname === "/api/v1/assets/card-imports/by-card") {
+    if (pathname === "/api/v1/assets/card-usage/monthly") {
       return route.fulfill({ json: cardCompanyGroupsResponse() });
     }
     if (pathname === "/api/v1/settings") {

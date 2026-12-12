@@ -6,6 +6,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -26,11 +29,34 @@ public class CardUsageController {
         this.service = service;
     }
 
+    /**
+     * 대시보드 차트용 월 범위 — 카드사 × 본인/가족 금액을 **명세서 기간 기준**으로 돌려준다.
+     * 카드내역 화면의 월별 금액과 같은 기준을 쓴다(§136 후속).
+     */
+    @GetMapping("/card-usage/monthly")
+    public ApiResponse<List<CardUsageService.MonthlyRow>> monthly(
+            @RequestParam("from") String from, @RequestParam("to") String to) {
+        requireMonth(from);
+        requireMonth(to);
+        if (from.compareTo(to) > 0) {
+            throw new IllegalArgumentException("from must be earlier than or equal to to");
+        }
+        long months = ChronoUnit.MONTHS.between(YearMonth.parse(from), YearMonth.parse(to)) + 1;
+        if (months > 36) {
+            throw new IllegalArgumentException("range must be 36 months or fewer");
+        }
+        return new ApiResponse<>("OK", "Card usage monthly loaded", service.monthly(from, to));
+    }
+
     @GetMapping("/card-usage")
     public ApiResponse<CardUsageService.CardUsage> usage(@RequestParam("month") String month) {
+        requireMonth(month);
+        return new ApiResponse<>("OK", "Card usage loaded", service.compute(month));
+    }
+
+    private static void requireMonth(String month) {
         if (!MONTH_PATTERN.matcher(month).matches()) {
             throw new IllegalArgumentException("month must be YYYY-MM");
         }
-        return new ApiResponse<>("OK", "Card usage loaded", service.compute(month));
     }
 }

@@ -136,7 +136,7 @@ class CardUsageApiTest {
         String body = mvc.perform(get("/api/v1/assets/card-usage?month=2026-10")
                         .header("Authorization", TOKEN))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
 
         com.fasterxml.jackson.databind.JsonNode data =
                 new com.fasterxml.jackson.databind.ObjectMapper().readTree(body).path("data");
@@ -188,6 +188,57 @@ class CardUsageApiTest {
                 .andExpect(jsonPath("$.data.companies[0].source").value("approval"))
                 .andExpect(jsonPath("$.data.companies[0].amount").value(7_000))
                 .andExpect(jsonPath("$.data.companies[0].statement").doesNotExist());
+    }
+
+    /**
+     * §136 후속 — 대시보드 월별 시계열은 명세서 기간 기준이고, 본인/가족 배분 합이 청구액과 같다.
+     */
+    @Test
+    void monthlySeriesSplitsStatementByRelationWithinPeriod() throws Exception {
+        rows.addAll(List.of(
+                row("h1", "2026-10-05", "현대가맹점", 30_000, "현대카드"),
+                row("h2", "2026-10-06", "현대가맹점", 10_000, "현대카드")));
+        // 두 번째 행만 가족으로 바꾼다.
+        rows = new InMemoryCardImportLedger();
+        rows.addAll(List.of(
+                new CardImportLedger.ImportedRow("h1", "2026-10-05", "현대가맹점",
+                        27_273, 2_727, 30_000, "", "", "", "", "", "본인", "현대카드"),
+                new CardImportLedger.ImportedRow("h2", "2026-10-06", "현대가맹점",
+                        9_091, 909, 10_000, "", "", "", "", "", "가족", "현대카드"),
+                row("s1", "2026-10-20", "삼성가맹점", 7_000, "삼성카드")));
+        mvc = MockMvcBuilders
+                .standaloneSetup(new CardUsageController(new CardUsageService(rows, statements)))
+                .setControllerAdvice(new ApiExceptionHandler())
+                .addInterceptors(new BearerTokenInterceptor(new TokenService(SECRET)))
+                .build();
+        statements.upsert(new CardStatementLedger.StatementRow(
+                8, "현대카드", "billing", "2026-10", "2026-10-02", "2026-10-15", 100_001));
+
+        String body = mvc.perform(get("/api/v1/assets/card-usage/monthly?from=2026-10&to=2026-10")
+                        .header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(3))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        com.fasterxml.jackson.databind.JsonNode data =
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(body).path("data");
+        long self = 0;
+        long family = 0;
+        long samsung = 0;
+        for (com.fasterxml.jackson.databind.JsonNode c : data) {
+            String company = c.path("cardCompany").asText();
+            String relation = c.path("memberRelation").asText();
+            long amount = c.path("grossAmount").asLong();
+            if ("현대카드".equals(company) && "본인".equals(relation)) self = amount;
+            if ("현대카드".equals(company) && "가족".equals(relation)) family = amount;
+            if ("삼성카드".equals(company)) samsung = amount;
+        }
+        // 청구액 100,001 을 기간 내 거래 비율(30,000 : 10,000)로 나눈 값.
+        org.assertj.core.api.Assertions.assertThat(self).isEqualTo(75_001);
+        org.assertj.core.api.Assertions.assertThat(family).isEqualTo(25_000);
+        org.assertj.core.api.Assertions.assertThat(self + family).isEqualTo(100_001);
+        // 명세서가 없는 카드사는 그 달 승인일 합계 그대로다.
+        org.assertj.core.api.Assertions.assertThat(samsung).isEqualTo(7_000);
     }
 
     @Test
