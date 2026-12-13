@@ -230,8 +230,10 @@ export interface CardUsageCompany {
   cardCompany: string;
   /** statement: 청구액 근거, approval: 승인일 합계 근거 */
   source: "statement" | "approval";
-  /** 화면의 "금액" — 명세서가 있으면 청구액, 없으면 승인일 합계 */
+  /** 기존 "금액" — 명세서가 있으면 청구액, 없으면 승인일 합계 */
   amount: number;
+  /** 선택한 달(달력 월)의 승인일 기준 사용액 — 화면 대표 행 값 */
+  approvalAmount: number;
   statement: CardUsageStatement | null;
   reflectedCount: number;
   reflectedGross: number;
@@ -245,8 +247,10 @@ export interface CardUsageCompany {
 export interface CardUsage {
   month: string;
   totals: {
-    /** 카드사 금액의 합 — 화면 상단 대표 숫자 */
+    /** 카드사 금액의 합(명세서가 있으면 청구액) — 기존 호환 필드 */
     amount: number;
+    /** 승인일 합계의 합 — 화면 상단 대표 숫자 */
+    approvalTotal: number;
     billingTotal: number;
     reflectedTotal: number;
     pendingTotal: number;

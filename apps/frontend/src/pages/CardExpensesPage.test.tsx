@@ -44,6 +44,7 @@ interface UsageCompany {
   cardCompany: string;
   source: "statement" | "approval";
   amount: number;
+  approvalAmount: number;
   statement: null | {
     id: number; kind: "billing" | "detail"; usageMonth: string;
     periodStart: string; periodEnd: string; totalAmount: number;
@@ -57,13 +58,13 @@ interface UsageCompany {
 
 /** 카드사·명세서가 없는 달(승인일 기준). */
 function emptyUsage(
-  totals: Partial<{ amount: number; billingTotal: number; reflectedTotal: number; pendingTotal: number; source: "statement" | "mixed" | "approval" }> = {},
+  totals: Partial<{ amount: number; approvalTotal: number; billingTotal: number; reflectedTotal: number; pendingTotal: number; source: "statement" | "mixed" | "approval" }> = {},
   companies: UsageCompany[] = [],
 ) {
   return {
     month: "2026-10",
     totals: {
-      amount: 0, billingTotal: 0, reflectedTotal: 0, pendingTotal: 0,
+      amount: 0, approvalTotal: 0, billingTotal: 0, reflectedTotal: 0, pendingTotal: 0,
       source: "approval" as const, ...totals,
     },
     companies,
@@ -75,14 +76,15 @@ function usageWith(companies: UsageCompany[], month = "2026-10") {
   const billingTotal = companies.filter((c) => c.statement).reduce((acc, c) => acc + (c.statement?.totalAmount ?? 0), 0);
   const reflectedTotal = companies.filter((c) => c.statement).reduce((acc, c) => acc + c.reflectedGross, 0);
   const amount = companies.reduce((acc, c) => acc + c.amount, 0);
+  const approvalTotal = companies.reduce((acc, c) => acc + c.approvalAmount, 0);
   const withStatement = companies.filter((c) => c.statement).length;
   const source = withStatement === 0 ? "approval" : withStatement === companies.length ? "statement" : "mixed";
   return {
     month,
     totals: {
-      amount, billingTotal, reflectedTotal,
+      amount, approvalTotal, billingTotal, reflectedTotal,
       pendingTotal: billingTotal - reflectedTotal, source,
-    } as { amount: number; billingTotal: number; reflectedTotal: number; pendingTotal: number; source: "statement" | "mixed" | "approval" },
+    } as { amount: number; approvalTotal: number; billingTotal: number; reflectedTotal: number; pendingTotal: number; source: "statement" | "mixed" | "approval" },
     companies,
   };
 }
@@ -90,11 +92,12 @@ function usageWith(companies: UsageCompany[], month = "2026-10") {
 function statementCompany(
   cardCompany: string,
   totalAmount: number,
-  opts: { start?: string; end?: string; reflected?: number; count?: number } = {},
+  opts: { start?: string; end?: string; reflected?: number; count?: number; approval?: number } = {},
 ): UsageCompany {
   const reflected = opts.reflected ?? 0;
   return {
     cardCompany, source: "statement", amount: totalAmount,
+    approvalAmount: opts.approval ?? totalAmount,
     statement: {
       id: 1, kind: "billing", usageMonth: "2026-10",
       periodStart: opts.start ?? "2026-10-02", periodEnd: opts.end ?? "2026-11-03",
@@ -107,7 +110,7 @@ function statementCompany(
 
 function approvalCompany(cardCompany: string, amount: number, lastApprovedAt: string | null = null): UsageCompany {
   return {
-    cardCompany, source: "approval", amount, statement: null,
+    cardCompany, source: "approval", amount, approvalAmount: amount, statement: null,
     reflectedCount: 0, reflectedGross: 0, pending: null, lastApprovedAt, recentStatement: null,
   };
 }
@@ -178,12 +181,13 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       if (path.includes("/assets/card-usage")) return apiResponse({
         month: "2026-10",
         totals: {
-          amount: 3_688_873, billingTotal: 3_326_643,
+          amount: 3_688_873, approvalTotal: 3_826_403, billingTotal: 3_326_643,
           reflectedTotal: 3_464_173, pendingTotal: -137_530, source: "mixed",
         },
         companies: [
           {
             cardCompany: "현대카드", source: "statement", amount: 3_326_643,
+            approvalAmount: 3_464_173,
             statement: {
               id: 1, kind: "billing", usageMonth: "2026-10",
               periodStart: "2026-10-02", periodEnd: "2026-11-03", totalAmount: 3_326_643,
@@ -193,6 +197,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
           },
           {
             cardCompany: "삼성카드", source: "approval", amount: 362_230,
+            approvalAmount: 362_230,
             statement: null, reflectedCount: 0, reflectedGross: 0, pending: null,
             lastApprovedAt: "2026-10-21",
             recentStatement: {
@@ -217,21 +222,80 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     renderPage();
 
     expect(await screen.findByRole("heading", { name: "카드사별 사용금액" })).toBeDefined();
-    const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
-    // 대표 금액 = 서버가 준 청구액. 거래 반영·미수집도 서버 값 그대로다.
+    const table = await screen.findByRole("table", { name: /카드사별 사용액/ });
+    // 사용액(승인일)과 청구 예정(명세서)을 각자의 열로 보여 준다.
+    expect(within(table).getAllByText("3,464,173원").length).toBeGreaterThan(0);
     expect(within(table).getByText("3,326,643원")).toBeDefined();
-    expect(within(table).getByText("3,464,173원")).toBeDefined();
-    expect(within(table).getByText("2026-10-02 ~ 2026-11-03")).toBeDefined();
+    expect(within(table).getByText("10.02~11.03")).toBeDefined();
     // 리뷰 #1: 음수는 부호 대신 "초과"로 읽는다.
     expect(within(table).getByText("초과 137,530원")).toBeDefined();
-    // 이 달 명세서가 없는 카드사는 승인일 합계 + 최근 명세서 기간을 참고로 보여 준다.
+    // 명세서가 없는 카드사는 청구 예정 "-" 이고 승인일 사용액만 있다.
     expect(within(table).getByText("362,230원")).toBeDefined();
-    expect(within(table).getByText("승인일 기준")).toBeDefined();
-    expect(within(table).getAllByText(/최근 2026-09-03 ~ 2026-10-02/).length).toBeGreaterThan(0);
-    // 상단 대표 숫자도 서버 합계 하나다(일부만 명세서 → "일부 추정").
-    const hero = screen.getByRole("group", { name: "이번 달 카드 합계" });
-    expect(within(hero).getByText("이번 달 카드 사용액 (일부 추정)")).toBeDefined();
-    expect(within(hero).getByText("3,688,873원")).toBeDefined();
+    expect(within(table).getAllByText("승인일 기준").length).toBe(2);
+    // 최근 명세서 기간은 대표 행의 기준과 섞이지 않게 더 이상 보여 주지 않는다.
+    expect(screen.queryByText(/최근 2026-09-03/)).toBeNull();
+    // 상단 대표 숫자 = 선택한 달의 승인일 합계.
+    const hero = screen.getByRole("group", { name: "카드 사용 요약" });
+    expect(within(hero).getByText("2026년 10월 카드 사용 (승인일 기준)")).toBeDefined();
+    expect(within(hero).getByText("3,826,403원")).toBeDefined();
+    expect(within(hero).getByText("청구 예정 3,326,643원 (10.02~11.03)")).toBeDefined();
+  });
+
+  /*
+   * 이슈 #후속 — 대표 숫자는 승인일 기준이고, 청구액(명세서)은 보조 줄로만 내려간다.
+   * 표의 사용액 열 합 = 대표 숫자임을 화면 값으로 고정한다(서버 합계 일치는 백엔드 테스트).
+   */
+  it("대표 숫자는 행의 승인일 사용액 합과 같고 청구액과 섞이지 않는다", async () => {
+    stubFetch((path) => {
+      if (path.includes("/card-imports/row-keys")) return apiResponse([]);
+      if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse({
+        month: "2026-10",
+        totals: {
+          amount: 458_700, approvalTotal: 126_400, billingTotal: 412_300,
+          reflectedTotal: 70_000, pendingTotal: 342_300, source: "mixed",
+        },
+        companies: [
+          {
+            cardCompany: "현대카드", source: "statement", amount: 412_300,
+            approvalAmount: 80_000,
+            statement: {
+              id: 1, kind: "billing", usageMonth: "2026-10",
+              periodStart: "2026-09-15", periodEnd: "2026-10-14", totalAmount: 412_300,
+            },
+            reflectedCount: 2, reflectedGross: 70_000, pending: 342_300,
+            lastApprovedAt: "2026-10-14", recentStatement: null,
+          },
+          {
+            cardCompany: "삼성카드", source: "approval", amount: 46_400,
+            approvalAmount: 46_400, statement: null,
+            reflectedCount: 0, reflectedGross: 0, pending: null,
+            lastApprovedAt: "2026-10-06",
+            recentStatement: {
+              id: 2, kind: "detail", usageMonth: "2026-10",
+              periodStart: "2026-09-01", periodEnd: "2026-09-30", totalAmount: 128_000,
+            },
+          },
+        ],
+      });
+      if (path.includes("/assets/card-imports")) return apiResponse([]);
+      return apiResponse({}, false, 500);
+    });
+    renderPage();
+
+    const hero = await screen.findByRole("group", { name: "카드 사용 요약" });
+    // 대표 = 80,000 + 46,400. 청구액 412,300 은 보조 줄로만 내려간다.
+    expect(within(hero).getByText("126,400원")).toBeDefined();
+    expect(within(hero).queryByText("458,700원")).toBeNull();
+    expect(within(hero).getByText("청구 예정 412,300원 (09.15~10.14)")).toBeDefined();
+
+    const table = screen.getByRole("table", { name: /카드사별 사용액/ });
+    const rendered = ["80,000원", "46,400원"].map((text) => within(table).getByText(text));
+    const sum = rendered.reduce((acc, el) => acc + Number((el.textContent ?? "").replace(/[^0-9]/g, "")), 0);
+    const heroNumber = Number(
+      (within(hero).getByText("126,400원").textContent ?? "").replace(/[^0-9]/g, ""),
+    );
+    expect(sum).toBe(heroNumber);
   });
 
   it("상단 합계는 서버가 합친 하나의 숫자다 — 추가 월 조회 없이 응답만 쓴다 (§136 B안)", async () => {
@@ -241,12 +305,12 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       if (path.includes("/assets/card-usage")) return apiResponse({
         month: "2026-10",
         totals: {
-          amount: 500_000, billingTotal: 500_000,
+          amount: 500_000, approvalTotal: 420_000, billingTotal: 500_000,
           reflectedTotal: 330_000, pendingTotal: 170_000, source: "statement",
         },
         companies: [
           {
-            cardCompany: "현대카드", source: "statement", amount: 300_000,
+            cardCompany: "현대카드", source: "statement", amount: 300_000, approvalAmount: 220_000,
             statement: {
               id: 1, kind: "billing", usageMonth: "2026-10",
               periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 300_000,
@@ -255,7 +319,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
             lastApprovedAt: "2026-10-05", recentStatement: null,
           },
           {
-            cardCompany: "삼성카드", source: "statement", amount: 200_000,
+            cardCompany: "삼성카드", source: "statement", amount: 200_000, approvalAmount: 200_000,
             statement: {
               id: 2, kind: "billing", usageMonth: "2026-10",
               periodStart: "2026-10-02", periodEnd: "2026-10-15", totalAmount: 200_000,
@@ -279,10 +343,11 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     });
     renderPage();
 
-    const hero = await screen.findByRole("group", { name: "이번 달 카드 합계" });
-    expect(within(hero).getByText("이번 달 카드 청구액")).toBeDefined();
-    // 300,000 + 200,000 — 카드사별 금액을 합친 하나의 숫자.
-    expect(within(hero).getByText("500,000원")).toBeDefined();
+    const hero = await screen.findByRole("group", { name: "카드 사용 요약" });
+    expect(within(hero).getByText("2026년 10월 카드 사용 (승인일 기준)")).toBeDefined();
+    // 220,000 + 200,000 — 행의 승인일 사용액을 합친 하나의 숫자.
+    expect(within(hero).getByText("420,000원")).toBeDefined();
+    expect(within(hero).getByText("청구 예정 500,000원 (10.02~10.15)")).toBeDefined();
     expect(within(hero).getByText("거래 반영 330,000원 · 미수집 170,000원")).toBeDefined();
 
     // §136 B안: 프론트는 명세서·행을 따로 받아 합치지 않는다 — 카드 사용 API 1회면 끝난다.
@@ -295,9 +360,9 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);
       if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
-      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage({ amount: 41_000 }, [
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage({ amount: 41_000, approvalTotal: 41_000 }, [
         {
-          cardCompany: "미확인", source: "approval", amount: 41_000, statement: null,
+          cardCompany: "미확인", source: "approval", amount: 41_000, approvalAmount: 41_000, statement: null,
           reflectedCount: 0, reflectedGross: 0, pending: null,
           lastApprovedAt: "2026-10-01", recentStatement: null,
         },
@@ -330,8 +395,8 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     });
     renderPage();
 
-    // 명세서가 화면에 반영된 뒤(카드사별 표의 청구액) 배지가 없음을 확인한다.
-    const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
+    // 명세서가 화면에 반영된 뒤(카드사별 표의 사용액·청구 예정) 배지가 없음을 확인한다.
+    const table = await screen.findByRole("table", { name: /카드사별 사용액/ });
     expect((await within(table).findAllByText("3,326,643원")).length).toBeGreaterThan(0);
     expect(screen.queryByText("추정")).toBeNull();
   });
@@ -347,7 +412,7 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
       if (path.includes("/assets/card-usage")) return apiResponse({
         month: "2026-10",
         totals: {
-          amount: 4_099_033, billingTotal: 890_156,
+          amount: 4_099_033, approvalTotal: 4_099_033, billingTotal: 890_156,
           reflectedTotal: 0, pendingTotal: 890_156, source: "mixed",
         },
         companies: [
@@ -522,9 +587,9 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     });
     renderPage();
 
-    const hero = await screen.findByRole("group", { name: "이번 달 카드 합계" });
+    const hero = await screen.findByRole("group", { name: "카드 사용 요약" });
     expect(within(hero).getByText("거래 반영 112,000원 · 초과 12,000원")).toBeDefined();
-    const table = await screen.findByRole("table", { name: /카드사별 청구액/ });
+    const table = await screen.findByRole("table", { name: /카드사별 사용액/ });
     expect(within(table).getByText("초과 12,000원")).toBeDefined();
     const summary = screen.getByLabelText("이 달 카드 카테고리별 합계");
     await waitFor(() => expect(within(summary).getByText("초과 12,000원")).toBeDefined());

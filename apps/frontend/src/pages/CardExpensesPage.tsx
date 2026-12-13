@@ -42,6 +42,15 @@ function formatPending(pending: number): string {
   return pending < 0 ? `초과 ${formatKrwExact(Math.abs(pending))}` : formatKrwExact(pending);
 }
 
+/** 2026-11-15 → 11.15 — 320px 에서도 기간이 잘리지 않게 짧게 쓴다. */
+function shortDate(iso: string): string {
+  return iso.slice(5).replace("-", ".");
+}
+
+function shortRange(start: string, end: string): string {
+  return `${shortDate(start)}~${shortDate(end)}`;
+}
+
 /**
  * 이슈 #46 — 미분류 검색의 두 버튼 아이콘.
  *
@@ -90,7 +99,9 @@ interface CardExpensesPageProps {
 /** §136 B안 카드사별 행 — 기간 매칭·합산은 서버가 끝낸 값이다. */
 interface CardCompanyRow {
   company: string;
-  /** 화면의 금액: 명세서가 있으면 청구액, 없으면 승인일 합계 */
+  /** 선택한 달의 승인일 기준 사용액 — 화면 대표 행 값 */
+  approvalAmount: number;
+  /** 기존 금액: 명세서가 있으면 청구액, 없으면 승인일 합계 */
   amount: number;
   statement: CardUsageCompany["statement"];
   reflectedCount: number;
@@ -409,6 +420,7 @@ export function CardExpensesPage({
   const cardCompanySummary = useMemo<CardCompanyRow[]>(
     () => (usage?.companies ?? []).map((c) => ({
       company: c.cardCompany,
+      approvalAmount: c.approvalAmount,
       amount: c.amount,
       statement: c.statement,
       reflectedCount: c.reflectedCount,
@@ -420,46 +432,60 @@ export function CardExpensesPage({
     [usage],
   );
 
-  /** 사용자가 보는 대표 값 = 서버가 카드사별로 합친 하나의 숫자. */
-  const heroTotal = usage?.totals.amount ?? 0;
-  const heroLabel =
-    cardSource === "statement"
-      ? "이번 달 카드 청구액"
-      : cardSource === "mixed"
-        ? "이번 달 카드 사용액 (일부 추정)"
-        : "이번 달 카드 사용액 (승인일 기준)";
+  /**
+   * 사용자가 보는 대표 값 = 선택한 달의 승인일 기준 사용액 합계(카드사 전체).
+   * 청구액(명세서)은 기준이 달라 대표 숫자에 섞지 않고 보조 줄로 내린다.
+   */
+  const heroTotal = usage?.totals.approvalTotal ?? 0;
+  const billingTotal = usage?.totals.billingTotal ?? 0;
+  /** 명세서 기간은 카드사마다 다를 수 있다 — 한 기간일 때만 대표 줄에 붙인다. */
+  const statementPeriods = useMemo(
+    () => [
+      ...new Set(
+        (usage?.companies ?? []).flatMap((c) =>
+          c.statement ? [shortRange(c.statement.periodStart, c.statement.periodEnd)] : [],
+        ),
+      ),
+    ],
+    [usage],
+  );
+  const statementPeriodLabel = statementPeriods.length === 1 ? ` (${statementPeriods[0]})` : "";
+  const heroLabel = `${month.slice(0, 4)}년 ${Number(month.slice(5))}월 카드 사용 (승인일 기준)`;
 
   const MUTED_STYLE: CSSProperties = { color: "var(--af-muted-foreground)", fontSize: 12 };
 
   /**
-   * §136 B안 카드사별 표 — 명세서는 하나의 데이터다.
-   * 금액 = 청구액(명세서가 없으면 승인일 합계), 그 아래 같은 기간 거래 반영·미수집.
-   * 두 기준을 나란히 두던 "승인일 기준 / 명세서 금액 / 차이" 열은 없앴다.
+   * §136 후속 — 카드사별 표.
+   * 대표 행 값은 **승인일 기준 사용액**(선택한 달)이고, 청구 예정은 별도 열로 둔다.
+   * 금액마다 기준이 다르므로 기간은 각 금액 아래에 붙인다 — 기간 열의 기준 혼동을 없앤다.
    */
   const companyColumns: AfListColumn<CardCompanyRow>[] = [
     { key: "company", header: "카드사", mobile: "primary", render: (row) => row.company },
     {
-      key: "amount",
-      header: "금액",
+      key: "approval",
+      header: "사용액",
       numeric: true,
       mobile: "value",
       render: (row) => (
         <>
-          {formatKrwExact(row.amount)}
-          {/* 명세서가 없는 카드사만 근거를 밝힌다 — 있는 행은 헤더와 이용기간이 설명한다. */}
-          {row.statement ? null : <div style={MUTED_STYLE}>승인일 기준</div>}
+          {formatKrwExact(row.approvalAmount)}
+          <div style={MUTED_STYLE}>승인일 기준</div>
         </>
       ),
     },
     {
-      key: "period",
-      header: "이용기간",
+      key: "billing",
+      header: "청구 예정",
+      numeric: true,
       mobile: "meta",
       render: (row) => {
-        if (row.statement) return `${row.statement.periodStart} ~ ${row.statement.periodEnd}`;
-        // 이 달 명세서가 없으면 최근 수집 명세서의 기간을 참고용으로 보여 준다.
-        if (row.recentStatement) return `최근 ${row.recentStatement.periodStart} ~ ${row.recentStatement.periodEnd}`;
-        return "-";
+        if (!row.statement) return "-";
+        return (
+          <>
+            {formatKrwExact(row.statement.totalAmount)}
+            <div style={MUTED_STYLE}>{shortRange(row.statement.periodStart, row.statement.periodEnd)}</div>
+          </>
+        );
       },
     },
     {
@@ -583,12 +609,12 @@ export function CardExpensesPage({
           ) : (
             <>
               {/*
-               * §136: 사용자가 보는 대표 값은 **모든 카드사를 합친 하나의 숫자**다.
-               * 카드사별 표는 그 아래 상세로 둔다.
+               * §136 후속: 대표 값 = 선택한 달의 **승인일 기준** 사용액 합계다.
+               * 청구 예정(명세서)은 기준이 달라 보조 줄로 내린다 — 한 숫자에 섞지 않는다.
                */}
               <div
                 role="group"
-                aria-label="이번 달 카드 합계"
+                aria-label="카드 사용 요약"
                 style={{ paddingBottom: 12, marginBottom: 12, borderBottom: "1px solid var(--af-border)" }}
               >
                 <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
@@ -605,7 +631,12 @@ export function CardExpensesPage({
                 >
                   {formatKrwExact(heroTotal)}
                 </div>
-                {usage && usage.totals.billingTotal > 0 ? (
+                {usage && billingTotal > 0 ? (
+                  <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 2 }}>
+                    청구 예정 {formatKrwExact(billingTotal)}{statementPeriodLabel}
+                  </Typography.Text>
+                ) : null}
+                {usage && billingTotal > 0 ? (
                   <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 2 }}>
                     거래 반영 {formatKrwExact(usage.totals.reflectedTotal)} ·{" "}
                     {usage.totals.pendingTotal < 0 ? "" : "미수집 "}
@@ -615,28 +646,24 @@ export function CardExpensesPage({
               </div>
               <AfListTable
                 /* caption 문구 그대로 — 표의 접근 이름이다. */
-                ariaLabel={`${month} 카드사별 청구액과 같은 기간 거래 반영`}
+                ariaLabel={`${month} 카드사별 사용액(승인일)과 청구 예정`}
                 rows={cardCompanySummary}
                 rowKey={(row) => row.company}
                 columns={companyColumns}
-                /* 모바일 2행 — 잘려도 핵심 숫자(미수집)가 먼저 보이게 순서를 둔다. */
+                /* 모바일 2행 — 기간은 짧게 줄여 잘리지 않게 한다. */
                 rowSubtitle={(row) =>
                   row.statement
-                    ? `${
-                        row.pending == null
-                          ? "미수집 계산 중"
-                          : `${row.pending < 0 ? "" : "미수집 "}${formatPending(row.pending)}`
-                      } · 반영 ${row.reflectedCount}건 · ${row.statement.periodStart.slice(5)}~${row.statement.periodEnd.slice(5)}`
-                    : row.recentStatement
-                      ? `명세서 없음 · 승인일 기준 · 최근 ${row.recentStatement.periodStart} ~ ${row.recentStatement.periodEnd}`
-                      : "명세서 없음 · 승인일 기준"
+                    ? `청구 ${formatKrwExact(row.statement.totalAmount)} · ${shortRange(row.statement.periodStart, row.statement.periodEnd)}`
+                    : "명세서 없음 · 승인일 기준"
                 }
               />
             </>
           )}
           <Typography.Text type="secondary" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
-            청구액은 이용기간 시작 월이 {month}인 정기 청구서 총액입니다. 거래 반영은 같은 기간에 저장된 거래 행 합계이고,
-            미수집은 두 값의 차이입니다(할부·취소·연회비 등이 섞일 수 있음). 해당 월 명세서가 없으면 승인일 기준 합계로 표시합니다.
+            대표 숫자는 선택한 달의 승인일 기준 사용액 합계입니다. 청구 예정은 이용기간 시작 월이 {month}인
+            정기 청구서 총액이고, 거래 반영·미수집은 그 명세서 이용기간 기준입니다(할부·취소·연회비 등이 섞일 수 있음).
+            명세서가 없는 카드사는 청구 예정 없이 승인일 합계만 표시합니다. 아래 "지출 합계"는 분류된 카드
+            지출(자산 이동 제외)이라 이 합계와 다를 수 있습니다.
           </Typography.Text>
         </Card>
       </section>

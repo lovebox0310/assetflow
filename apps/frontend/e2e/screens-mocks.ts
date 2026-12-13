@@ -136,6 +136,7 @@ const CARD_USAGE = {
   month: THIS_MONTH,
   totals: {
     amount: 458_700,
+    approvalTotal: 126_400,
     billingTotal: 412_300,
     reflectedTotal: 80_000,
     pendingTotal: 332_300,
@@ -144,6 +145,7 @@ const CARD_USAGE = {
   companies: [
     {
       cardCompany: "현대카드", source: "statement", amount: 412_300,
+      approvalAmount: 80_000,
       statement: {
         id: 1, kind: "billing", usageMonth: THIS_MONTH,
         periodStart: `${LAST_MONTH}-15`, periodEnd: `${THIS_MONTH}-14`, totalAmount: 412_300,
@@ -152,7 +154,8 @@ const CARD_USAGE = {
       lastApprovedAt: day(3), recentStatement: null,
     },
     {
-      cardCompany: "삼성카드", source: "approval", amount: 46_400, statement: null,
+      cardCompany: "삼성카드", source: "approval", amount: 46_400,
+      approvalAmount: 46_400, statement: null,
       reflectedCount: 0, reflectedGross: 0, pending: null,
       lastApprovedAt: day(6),
       recentStatement: {
