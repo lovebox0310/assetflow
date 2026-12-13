@@ -210,7 +210,7 @@ public class VestMailHyundaiImporter {
         long total = rows.stream().mapToLong(CardImportLedger.ImportedRow::grossAmount).sum();
         statementLedger.upsert(new CardStatementLedger.StatementRow(
                 0, cardCompanyLabel, "billing", periodStart.substring(0, 7),
-                periodStart, periodEnd, total));
+                periodStart, periodEnd, total, rows.size()));
     }
 
     private String cardMemberRelation(String cardMasked) {

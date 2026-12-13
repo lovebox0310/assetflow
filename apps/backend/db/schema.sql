@@ -182,6 +182,7 @@ CREATE TABLE card_statements (
     period_start  DATE NOT NULL,
     period_end    DATE NOT NULL,
     total_amount  BIGINT NOT NULL CHECK (total_amount >= 0),
+    row_count     INT,                             -- 명세서에서 파싱된 거래 행 수(요약이면 0, 모르면 NULL)
     source        VARCHAR(20) NOT NULL DEFAULT 'email',
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),

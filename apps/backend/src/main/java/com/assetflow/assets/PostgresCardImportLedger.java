@@ -6,8 +6,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.sql.Date;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -102,6 +104,66 @@ public class PostgresCardImportLedger implements CardImportLedger {
                 ORDER BY id LIMIT 1
                 """, String.class, userId, merchantName);
         return values.isEmpty() ? null : values.get(0);
+    }
+
+    @Override
+    public List<Coverage> coverage() {
+        List<SourceRow> rows = jdbc.query("""
+                SELECT COALESCE(card_company, '') AS company,
+                       source,
+                       COUNT(*) AS row_count,
+                       MIN(approved_at) AS first_date,
+                       MAX(approved_at) AS last_date,
+                       MAX(updated_at) AS last_ingested
+                FROM card_imports
+                WHERE user_id = ?
+                GROUP BY COALESCE(card_company, ''), source
+                ORDER BY company, source
+                """, (rs, n) -> new SourceRow(
+                        rs.getString("company"),
+                        CardImportLedger.normalizeSource(rs.getString("source")),
+                        rs.getInt("row_count"),
+                        rs.getDate("first_date").toLocalDate().toString(),
+                        rs.getDate("last_date").toLocalDate().toString(),
+                        rs.getObject("last_ingested", java.time.OffsetDateTime.class).toString()),
+                userId);
+
+        Map<String, List<SourceRow>> byCompany = new LinkedHashMap<>();
+        for (SourceRow r : rows) {
+            byCompany.computeIfAbsent(r.company(), k -> new ArrayList<>()).add(r);
+        }
+        List<Coverage> out = new ArrayList<>();
+        for (Map.Entry<String, List<SourceRow>> entry : byCompany.entrySet()) {
+            int count = 0;
+            String from = null;
+            String to = null;
+            String last = null;
+            List<SourceCoverage> sources = new ArrayList<>();
+            for (SourceRow r : entry.getValue()) {
+                count += r.count();
+                from = earliest(from, r.from());
+                to = latest(to, r.to());
+                last = latest(last, r.lastIngestedAt());
+                sources.add(new SourceCoverage(r.source(), r.count(), r.from(), r.to(), r.lastIngestedAt()));
+            }
+            out.add(new Coverage(entry.getKey(), count, from, to, last, sources));
+        }
+        return out;
+    }
+
+    private record SourceRow(String company, String source, int count,
+                             String from, String to, String lastIngestedAt) {}
+
+    private static String earliest(String a, String b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return a.compareTo(b) <= 0 ? a : b;
+    }
+
+    private static String latest(String a, String b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return a.compareTo(b) >= 0 ? a : b;
     }
 
     public Set<String> existingRowKeys() {

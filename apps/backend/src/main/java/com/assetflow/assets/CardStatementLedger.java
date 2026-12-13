@@ -15,7 +15,14 @@ public interface CardStatementLedger {
      * @param usageMonth 이용기간 시작 월(YYYY-MM) — 월 버킷 키
      */
     record StatementRow(long id, String cardCompany, String kind, String usageMonth,
-                        String periodStart, String periodEnd, long totalAmount) {}
+                        String periodStart, String periodEnd, long totalAmount, Integer rowCount) {
+
+        /** row_count 를 모르는 기존 호출부(테스트·백필)는 NULL 로 저장한다. */
+        public StatementRow(long id, String cardCompany, String kind, String usageMonth,
+                            String periodStart, String periodEnd, long totalAmount) {
+            this(id, cardCompany, kind, usageMonth, periodStart, periodEnd, totalAmount, null);
+        }
+    }
 
     /** usage_month 가 from~to(YYYY-MM, 양끝 포함) 인 명세서 요약. */
     List<StatementRow> inRange(String fromMonth, String toMonth);

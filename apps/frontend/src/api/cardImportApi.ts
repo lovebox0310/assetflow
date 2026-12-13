@@ -217,6 +217,26 @@ export function listCardStatements(from: string, to: string): Promise<CardStatem
  * §136 B안 — 서버가 명세서와 거래 행을 한 번에 합쳐 내려 주는 월별 카드 사용 요약.
  * 기간·명세서 매칭과 합산은 서버가 한다. 프론트는 받은 값만 그린다.
  */
+/** 카드사·출처별 수집 범위 — "수집 N건 · M.DD까지 · 출처"의 근거. */
+export interface CardUsageCoverageSource {
+  source: string;
+  count: number;
+  from: string | null;
+  to: string | null;
+  lastIngestedAt: string | null;
+}
+
+/** 카드사 수집 범위. 구 응답(필드 추가 전)에는 없을 수 있다. */
+export interface CardUsageCoverage {
+  rowCount: number;
+  from: string | null;
+  to: string | null;
+  lastIngestedAt: string | null;
+  /** 명세서 이용기간 끝보다 수집이 유예(3일) 초과로 짧으면 true */
+  partial: boolean;
+  sources: CardUsageCoverageSource[];
+}
+
 export interface CardUsageStatement {
   id: number;
   kind: "billing" | "detail";
@@ -234,6 +254,8 @@ export interface CardUsageCompany {
   amount: number;
   /** 선택한 달(달력 월)의 승인일 기준 사용액 — 화면 대표 행 값 */
   approvalAmount: number;
+  /** 수집 범위 — 구 응답에는 없을 수 있다. */
+  coverage?: CardUsageCoverage | null;
   statement: CardUsageStatement | null;
   reflectedCount: number;
   reflectedGross: number;

@@ -97,6 +97,19 @@ class PostgresCardStatementLedgerTest {
     // ------------------------------------------------------------------
 
     @Test
+    void rowCountIsPersistedAndNullDoesNotEraseIt() {
+        ledger.upsert(new CardStatementLedger.StatementRow(0, COMPANY, "billing",
+                START.substring(0, 7), START, END, 500_000, 42));
+        assertThat(ledger.inRange("2026-12", "2026-12").get(0).rowCount()).isEqualTo(42);
+
+        // row_count 를 모르는 저장은 SQL 의 COALESCE 로 기존 수를 유지한다.
+        ledger.upsert(new CardStatementLedger.StatementRow(0, COMPANY, "billing",
+                START.substring(0, 7), START, END, 510_000));
+        assertThat(ledger.inRange("2026-12", "2026-12").get(0).rowCount()).isEqualTo(42);
+        assertThat(ledger.inRange("2026-12", "2026-12").get(0).totalAmount()).isEqualTo(510_000);
+    }
+
+    @Test
     void billingSurvivesDetailForSamePeriod() {
         ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
                 org.slf4j.LoggerFactory.getLogger(PostgresCardStatementLedger.class);

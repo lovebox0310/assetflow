@@ -18,6 +18,7 @@ import {
   updateCardImportCategory,
   type CardUsage,
   type CardUsageCompany,
+  type CardUsageCoverage,
   type UnclassifiedGroup,
 } from "../api/cardImportApi";
 import {
@@ -49,6 +50,27 @@ function shortDate(iso: string): string {
 
 function shortRange(start: string, end: string): string {
   return `${shortDate(start)}~${shortDate(end)}`;
+}
+
+/** coverage.sources → "CSV/이메일". 모르는 출처는 그대로 쓴다. */
+function coverageSourceLabel(coverage: CardUsageCoverage): string {
+  const labels = [
+    ...new Set(
+      coverage.sources.map((s) =>
+        s.source === "csv" ? "CSV" : s.source === "email" ? "이메일" : s.source,
+      ),
+    ),
+  ];
+  return labels.join("/");
+}
+
+/** 카드사 행 보조줄 — "수집 49건 · 11.16까지 · CSV". */
+function coverageLabel(coverage: CardUsageCoverage): string {
+  const parts = [`수집 ${coverage.rowCount}건`];
+  if (coverage.to) parts.push(`${shortDate(coverage.to)}까지`);
+  const sources = coverageSourceLabel(coverage);
+  if (sources) parts.push(sources);
+  return parts.join(" · ");
 }
 
 /**
@@ -101,6 +123,8 @@ interface CardCompanyRow {
   company: string;
   /** 선택한 달의 승인일 기준 사용액 — 화면 대표 행 값 */
   approvalAmount: number;
+  /** 수집 범위 — 구 응답에는 없을 수 있다. */
+  coverage: CardUsageCoverage | null | undefined;
   /** 기존 금액: 명세서가 있으면 청구액, 없으면 승인일 합계 */
   amount: number;
   statement: CardUsageCompany["statement"];
@@ -421,6 +445,7 @@ export function CardExpensesPage({
     () => (usage?.companies ?? []).map((c) => ({
       company: c.cardCompany,
       approvalAmount: c.approvalAmount,
+      coverage: c.coverage,
       amount: c.amount,
       statement: c.statement,
       reflectedCount: c.reflectedCount,
@@ -472,6 +497,12 @@ export function CardExpensesPage({
           <div style={MUTED_STYLE}>승인일 기준</div>
         </>
       ),
+    },
+    {
+      key: "coverage",
+      header: "수집 범위",
+      mobile: "meta",
+      render: (row) => (row.coverage ? coverageLabel(row.coverage) : "-"),
     },
     {
       key: "billing",
@@ -650,11 +681,23 @@ export function CardExpensesPage({
                 rows={cardCompanySummary}
                 rowKey={(row) => row.company}
                 columns={companyColumns}
-                /* 모바일 2행 — 기간은 짧게 줄여 잘리지 않게 한다. */
-                rowSubtitle={(row) =>
-                  row.statement
+                /* 모바일 2행 — 수집 범위가 있으면 그걸, 없으면(구 응답) 기존 문구를 쓴다. */
+                rowSubtitle={(row) => {
+                  if (row.coverage) return coverageLabel(row.coverage);
+                  return row.statement
                     ? `청구 ${formatKrwExact(row.statement.totalAmount)} · ${shortRange(row.statement.periodStart, row.statement.periodEnd)}`
-                    : "명세서 없음 · 승인일 기준"
+                    : "명세서 없음 · 승인일 기준";
+                }}
+                /* "일부 수집"만 배지로 강조한다 — 기본은 중립 문구(오탐 체감 완화). */
+                primaryExtra={(row) =>
+                  row.coverage?.partial ? (
+                    <span
+                      className="af-badge af-badge--estimate"
+                      title="명세서 이용기간 끝보다 수집 범위가 3일 넘게 짧습니다"
+                    >
+                      일부 수집
+                    </span>
+                  ) : null
                 }
               />
             </>

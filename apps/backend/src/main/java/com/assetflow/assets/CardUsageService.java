@@ -3,7 +3,9 @@ package com.assetflow.assets;
 import com.assetflow.expenses.MonthlyExpenseTotals;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -60,9 +62,23 @@ public class CardUsageService {
      * @param reflectedGross  같은 기간 거래 합계(명세서가 없으면 0)
      * @param pending         청구액 − 거래 반영. 명세서가 없으면 null
      */
+    /** 명세서 기간 끝과 수집 끝의 허용 간격(일) — 주말·익일 매입·늦은 전표를 흡수한다. */
+    static final int PARTIAL_GRACE_DAYS = 3;
+
+    /** 카드사·출처별 수집 범위 — 화면 "수집 N건 · M.DD까지 · 출처"의 근거. */
+    public record SourceView(String source, int count, String from, String to, String lastIngestedAt) {}
+
+    /**
+     * 카드사 수집 범위. {@code partial} 은 명세서 이용기간 끝과 실제 수집 끝을 비교한 값이다
+     * (유예 {@value #PARTIAL_GRACE_DAYS}일, 명세서가 없으면 항상 false).
+     */
+    public record CoverageView(int rowCount, String from, String to, String lastIngestedAt,
+                               boolean partial, List<SourceView> sources) {}
+
     public record CompanyView(String cardCompany, String source, long amount, long approvalAmount,
                               StatementView statement, int reflectedCount, long reflectedGross,
-                              Long pending, String lastApprovedAt, StatementView recentStatement) {}
+                              Long pending, String lastApprovedAt, StatementView recentStatement,
+                              CoverageView coverage) {}
 
     /**
      * @param amount         카드사 금액의 합(명세서가 있으면 청구액) — 기존 호환 필드
@@ -135,6 +151,11 @@ public class CardUsageService {
             }
         }
 
+        Map<String, CardImportLedger.Coverage> coverageByCompany = new LinkedHashMap<>();
+        for (CardImportLedger.Coverage c : cardLedger.coverage()) {
+            coverageByCompany.put(c.cardCompany(), c);
+        }
+
         Set<String> companies = new LinkedHashSet<>(billing.keySet());
         companies.addAll(approvalByCompany.keySet());
 
@@ -152,7 +173,8 @@ public class CardUsageService {
             if (statement == null) {
                 views.add(new CompanyView(company, MonthlyExpenseTotals.CARD_SOURCE_APPROVAL,
                         approvalAmount, approvalAmount, null, 0, 0L, null,
-                        lastApprovedByCompany.get(company), view(recentBefore.get(company))));
+                        lastApprovedByCompany.get(company), view(recentBefore.get(company)),
+                        coverageView(coverageByCompany.get(company), null, 0)));
                 amountTotal += approvalAmount;
                 approvalTotal += approvalAmount;
                 continue;
@@ -179,7 +201,8 @@ public class CardUsageService {
 
             views.add(new CompanyView(company, MonthlyExpenseTotals.CARD_SOURCE_STATEMENT,
                     statement.totalAmount(), approvalAmount, view(statement), count, reflected,
-                    statement.totalAmount() - reflected, lastInPeriod, null));
+                    statement.totalAmount() - reflected, lastInPeriod, null,
+                    coverageView(coverageByCompany.get(company), statement, count)));
             amountTotal += statement.totalAmount();
             approvalTotal += approvalAmount;
             billingTotal += statement.totalAmount();
@@ -317,6 +340,42 @@ public class CardUsageService {
             }
         }
         return out;
+    }
+
+    private static CoverageView coverageView(CardImportLedger.Coverage coverage,
+                                             CardStatementLedger.StatementRow statement,
+                                             int reflectedCount) {
+        if (coverage == null) {
+            return new CoverageView(0, null, null, null, false, List.of());
+        }
+        List<SourceView> sources = coverage.sources().stream()
+                .map(s -> new SourceView(s.source(), s.count(), s.from(), s.to(), s.lastIngestedAt()))
+                .toList();
+        return new CoverageView(coverage.rowCount(), coverage.from(), coverage.to(),
+                coverage.lastIngestedAt(), isPartial(statement, coverage.to(), reflectedCount), sources);
+    }
+
+    /**
+     * 명세서가 있는 카드사의 수집이 그 명세서 이용기간을 다 덮지 못했는지.
+     * <ul>
+     *   <li>거래 행이 하나도 없으면 일부(0건).</li>
+     *   <li>수집 끝이 기간 끝보다 {@value #PARTIAL_GRACE_DAYS}일 <b>초과</b>로 이르면 일부.
+     *       정확히 3일 차이는 정상으로 본다(주말·익일 매입·늦은 전표).</li>
+     * </ul>
+     */
+    static boolean isPartial(CardStatementLedger.StatementRow statement, String coverageTo, int reflectedCount) {
+        if (statement == null) {
+            return false;
+        }
+        if (reflectedCount == 0) {
+            return true;
+        }
+        if (coverageTo == null) {
+            return false;
+        }
+        LocalDate periodEnd = LocalDate.parse(statement.periodEnd());
+        LocalDate covered = LocalDate.parse(coverageTo);
+        return ChronoUnit.DAYS.between(covered, periodEnd) > PARTIAL_GRACE_DAYS;
     }
 
     private static StatementView view(CardStatementLedger.StatementRow row) {

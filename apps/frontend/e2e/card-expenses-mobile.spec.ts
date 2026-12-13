@@ -269,14 +269,18 @@ test.describe("카드내역 모바일", () => {
     // 예전의 "기간 차이" 라벨은 사라졌다 — 두 기준을 나란히 두지 않는다.
     await expect(summary.getByText("차이 (기간 차이)")).toHaveCount(0);
 
-    // 행 보조줄의 명세서 기간이 320px 에서 잘리지 않는다(짧은 표기 + 한 줄).
+    // 행 보조줄은 수집 범위다 — 320px 에서 잘리지 않는다(짧은 표기 + 한 줄).
     const table = page.getByRole("table", { name: /카드사별 사용액/ });
     const sub = table.locator(".af-list__sub").first();
-    await expect(sub).toContainText("11.15~12.14");
+    await expect(sub).toContainText("수집 2건");
+    await expect(sub).toContainText(/\d{2}\.\d{2}까지/);
+    await expect(sub).toContainText("CSV");
     expect(
       await sub.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
-      "320px 기간 잘림",
+      "320px 수집 범위 잘림",
     ).toBe(false);
+    // 수집이 명세서 기간을 못 덮는 카드사(현대)에만 배지가 붙는다.
+    await expect(table.getByText("일부 수집")).toBeVisible();
 
     const style = await amount.evaluate((el) => {
       const s = getComputedStyle(el);
