@@ -53,24 +53,26 @@ public class CardUsageService {
                                 String periodStart, String periodEnd, long totalAmount) {}
 
     /**
-     * @param amount          화면의 "금액" 열 — 명세서가 있으면 청구액, 없으면 승인일 합계
+     * @param amount          기존 "금액" — 명세서가 있으면 청구액, 없으면 승인일 합계
+     * @param approvalAmount  선택한 달(달력 월)의 승인일 기준 합계 — 화면의 대표 행 값
      * @param source          카드사별 근거: statement / approval
      * @param reflectedCount  같은 기간 거래 건수(명세서가 없으면 0)
      * @param reflectedGross  같은 기간 거래 합계(명세서가 없으면 0)
      * @param pending         청구액 − 거래 반영. 명세서가 없으면 null
      */
-    public record CompanyView(String cardCompany, String source, long amount,
+    public record CompanyView(String cardCompany, String source, long amount, long approvalAmount,
                               StatementView statement, int reflectedCount, long reflectedGross,
                               Long pending, String lastApprovedAt, StatementView recentStatement) {}
 
     /**
-     * @param amount         카드사 금액의 합(표의 "금액" 열 합) — 화면 상단 대표 숫자
+     * @param amount         카드사 금액의 합(명세서가 있으면 청구액) — 기존 호환 필드
+     * @param approvalTotal  승인일 합계의 합 — 화면 상단 대표 숫자
      * @param billingTotal   명세서 청구액 합(명세서가 있는 카드사만)
      * @param reflectedTotal 명세서 기간 안 거래 합계
      * @param pendingTotal   청구액 − 거래 반영
      * @param source         statement / mixed / approval
      */
-    public record Totals(long amount, long billingTotal, long reflectedTotal,
+    public record Totals(long amount, long approvalTotal, long billingTotal, long reflectedTotal,
                          long pendingTotal, String source) {}
 
     public record CardUsage(String month, Totals totals, List<CompanyView> companies) {}
@@ -138,6 +140,7 @@ public class CardUsageService {
 
         List<CompanyView> views = new ArrayList<>();
         long amountTotal = 0;
+        long approvalTotal = 0;
         long billingTotal = 0;
         long reflectedTotal = 0;
         int statementCompanies = 0;
@@ -148,9 +151,10 @@ public class CardUsageService {
             // 총액 0 인 청구서는 월 금액 근거로 쓰지 않는다 — MonthlyExpenseTotals 와 같은 판정.
             if (statement == null) {
                 views.add(new CompanyView(company, MonthlyExpenseTotals.CARD_SOURCE_APPROVAL,
-                        approvalAmount, null, 0, 0L, null,
+                        approvalAmount, approvalAmount, null, 0, 0L, null,
                         lastApprovedByCompany.get(company), view(recentBefore.get(company))));
                 amountTotal += approvalAmount;
+                approvalTotal += approvalAmount;
                 continue;
             }
 
@@ -174,9 +178,10 @@ public class CardUsageService {
             }
 
             views.add(new CompanyView(company, MonthlyExpenseTotals.CARD_SOURCE_STATEMENT,
-                    statement.totalAmount(), view(statement), count, reflected,
+                    statement.totalAmount(), approvalAmount, view(statement), count, reflected,
                     statement.totalAmount() - reflected, lastInPeriod, null));
             amountTotal += statement.totalAmount();
+            approvalTotal += approvalAmount;
             billingTotal += statement.totalAmount();
             reflectedTotal += reflected;
             statementCompanies += 1;
@@ -186,7 +191,7 @@ public class CardUsageService {
                 .thenComparing(CompanyView::cardCompany));
 
         String source = MonthlyExpenseTotals.cardSourceOf(companies.size(), statementCompanies);
-        Totals totals = new Totals(amountTotal, billingTotal, reflectedTotal,
+        Totals totals = new Totals(amountTotal, approvalTotal, billingTotal, reflectedTotal,
                 billingTotal - reflectedTotal, source);
         return new CardUsage(month, totals, views);
     }

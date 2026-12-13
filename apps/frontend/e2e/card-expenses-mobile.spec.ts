@@ -245,20 +245,20 @@ test.describe("카드내역 모바일", () => {
   });
 
   /**
-   * §136 A안: 명세서는 하나의 데이터다 — 청구액 아래에 같은 기간 거래 반영·미수집을 둔다.
-   * 목은 현대만 billing 이고 삼성은 detail 뿐이다 — 이슈 #56 의 카드사별 판단으로는
-   * "일부 추정" 달이므로 라벨에 "일부"가 붙는다.
-   * 320 에서 청구액·거래 반영 줄이 보이고, 문서 넘침 0, 금액은 한 줄(nowrap)로 남는다.
+   * §136 후속: 대표 숫자는 승인일 합계, 청구 예정(명세서)은 보조 줄·별도 열이다.
+   * 목은 현대만 billing 이고 삼성은 detail 뿐이다.
+   * 320 에서 대표·청구 예정이 보이고, 문서 넘침 0, 금액·기간이 잘리지 않는다.
    */
-  test("명세서 청구액·거래 반영 행 — 320 에서 보이고 넘침 0, 금액 nowrap (§136 A안)", async ({ page }) => {
+  test("대표 숫자·청구 예정 행 — 320 에서 보이고 넘침 0, 기간 잘림 0", async ({ page }) => {
     await openCardExpenses(page, 320, 800);
 
     const summary = page.getByRole("group", { name: "이 달 카드 카테고리별 합계" });
     await expect(summary.getByText("카드 청구액 (명세서, 일부)")).toBeVisible();
-    // 사용자가 보는 대표 값은 카드사를 모두 합친 하나의 숫자다 (§136).
-    const hero = page.getByRole("group", { name: "이번 달 카드 합계" });
-    await expect(hero.getByText("이번 달 카드 사용액 (일부 추정)")).toBeVisible();
-    await expect(hero.getByText("458,700원")).toBeVisible();
+    // 대표 값 = 선택한 달의 승인일 기준 사용액 합계(80,000 + 46,400).
+    const hero = page.getByRole("group", { name: "카드 사용 요약" });
+    await expect(hero.getByText(/카드 사용 \(승인일 기준\)/)).toBeVisible();
+    await expect(hero.getByText("126,400원")).toBeVisible();
+    await expect(hero.getByText(/청구 예정 412,300원/)).toBeVisible();
     // 목의 현대카드 billing 412,300원.
     const amount = summary.getByText("412,300원");
     await expect(amount).toBeVisible();
@@ -268,6 +268,15 @@ test.describe("카드내역 모바일", () => {
     await expect(summary.getByText("일부 추정")).toBeVisible();
     // 예전의 "기간 차이" 라벨은 사라졌다 — 두 기준을 나란히 두지 않는다.
     await expect(summary.getByText("차이 (기간 차이)")).toHaveCount(0);
+
+    // 행 보조줄의 명세서 기간이 320px 에서 잘리지 않는다(짧은 표기 + 한 줄).
+    const table = page.getByRole("table", { name: /카드사별 사용액/ });
+    const sub = table.locator(".af-list__sub").first();
+    await expect(sub).toContainText("11.15~12.14");
+    expect(
+      await sub.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+      "320px 기간 잘림",
+    ).toBe(false);
 
     const style = await amount.evaluate((el) => {
       const s = getComputedStyle(el);
