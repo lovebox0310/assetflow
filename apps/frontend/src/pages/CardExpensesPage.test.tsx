@@ -725,6 +725,54 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(await screen.findByText("분류된상점")).toBeDefined();
   });
 
+  it("CSV 다운로드는 '미분류만 보기'와 무관하게 월 전체를 내보낸다", async () => {
+    stubFetch((path) => {
+      if (path.includes("/card-imports/row-keys")) return apiResponse([]);
+      if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(emptyUsage());
+      if (path.includes("/assets/card-imports")) {
+        return apiResponse([
+          { rowKey: "k1", approvedAt: "2026-10-01", merchantName: "분류된상점", supplyExVat: 4_500, vat: 500, grossAmount: 5_000, expenseKind: "식비" },
+          { rowKey: "k2", approvedAt: "2026-10-02", merchantName: "미분류상점", supplyExVat: 9_000, vat: 1_000, grossAmount: 10_000, expenseKind: "" },
+        ]);
+      }
+      return apiResponse({}, false, 500);
+    });
+    renderPage();
+
+    expect(await screen.findByText("분류된상점")).toBeDefined();
+    fireEvent.click(screen.getByRole("checkbox", { name: /미분류만 보기/ }));
+    await waitFor(() => expect(screen.queryByText("분류된상점")).toBeNull());
+
+    const blobs: Blob[] = [];
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return "blob:csv";
+    });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    URL.createObjectURL = createObjectURL as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn() as typeof URL.revokeObjectURL;
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "CSV 다운로드" }));
+      await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+      const text = await blobs[0]!.text();
+      // 필터가 켜져 있어도 화면에서 숨은 분류된 행까지 내보낸다(A안).
+      expect(text).toContain("분류된상점");
+      expect(text).toContain("미분류상점");
+      // 첫 바이트가 UTF-8 BOM 이고, BOM 만 있는 빈 줄이 없다.
+      // (Blob.text() 는 UTF-8 디코딩 때 선두 BOM 을 제거하므로 바이트로 확인한다.)
+      const bytes = new Uint8Array(await blobs[0]!.arrayBuffer());
+      expect([bytes[0], bytes[1], bytes[2]]).toEqual([0xef, 0xbb, 0xbf]);
+      expect(text.split("\n")[0]).toBe("날짜,사용처(가맹점),금액,카테고리,세부 분류");
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      clickSpy.mockRestore();
+    }
+  });
+
   it("카테고리를 바꿔도 목록을 다시 읽지 않는다 (§55.8)", async () => {
     const rows = Array.from({ length: 12 }, (_, i) => ({
       rowKey: `k${i + 1}`,

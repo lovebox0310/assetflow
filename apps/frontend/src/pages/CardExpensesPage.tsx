@@ -32,6 +32,7 @@ import { formatBusinessNo } from "../api/businessInfoApi";
 import { listCardImports, type CardImportRowFull } from "../api/expensesApi";
 import { CardImportPanel } from "../components/CardImportPanel";
 import { formatKrwExact } from "../utils/formatters";
+import { buildCardExpensesCsv } from "../lib/card/cardExpensesCsv";
 
 /**
  * §136 리뷰: 청구액보다 거래 반영이 크면 "초과 …" 로 읽는다.
@@ -524,16 +525,14 @@ export function CardExpensesPage({
     { key: "card", header: "카드", mobile: "meta", render: (r) => r.cardMasked || "—" },
   ];
 
-  /** §55.10: CSV 내보내기 [날짜 | 사용처(가맹점) | 금액 | 카테고리 | 세부 분류]. */
+  /**
+   * §55.10: CSV 내보내기 [날짜 | 사용처(가맹점) | 금액 | 카테고리 | 세부 분류].
+   *
+   * 화면 필터와 무관하게 **선택한 달 전체**를 내보낸다. 내보내기는 백업·대조용이라
+   * "미분류만 보기"의 부분집합이 월 전체 이름의 파일로 저장되면 조용히 틀린다.
+   */
   const downloadCsv = useCallback(() => {
-    const rows = visibleCardRows;
-    const header = "날짜,사용처(가맹점),금액,카테고리,세부 분류";
-    const lines = rows.map((r) => {
-      const category = r.expenseKind?.trim() || "미분류";
-      const sub = isUnclassified(category) ? "" : (r.subCategory?.trim() || "");
-      return [r.approvedAt, `"${r.merchantName.replace(/"/g, '""')}"`, String(r.grossAmount), `"${category}"`, `"${sub}"`].join(",");
-    });
-    const blob = new Blob([["\uFEFF", header, ...lines].join("\n")], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([buildCardExpensesCsv(cardRows ?? [])], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -542,7 +541,7 @@ export function CardExpensesPage({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-  }, [visibleCardRows, month]);
+  }, [cardRows, month]);
 
   return (
     <AppLayout
