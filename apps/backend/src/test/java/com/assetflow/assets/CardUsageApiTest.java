@@ -141,10 +141,12 @@ class CardUsageApiTest {
         com.fasterxml.jackson.databind.JsonNode data =
                 new com.fasterxml.jackson.databind.ObjectMapper().readTree(body).path("data");
         long amountSum = 0;
+        long approvalSum = 0;
         long billingSum = 0;
         long reflectedSum = 0;
         for (com.fasterxml.jackson.databind.JsonNode c : data.path("companies")) {
             amountSum += c.path("amount").asLong();
+            approvalSum += c.path("approvalAmount").asLong();
             billingSum += c.path("statement").path("totalAmount").asLong();
             reflectedSum += c.path("reflectedGross").asLong();
         }
@@ -152,10 +154,48 @@ class CardUsageApiTest {
                 .isEqualTo("mixed");
         org.assertj.core.api.Assertions.assertThat(data.path("totals").path("amount").asLong())
                 .isEqualTo(amountSum);
+        org.assertj.core.api.Assertions.assertThat(data.path("totals").path("approvalTotal").asLong())
+                .isEqualTo(approvalSum);
         org.assertj.core.api.Assertions.assertThat(data.path("totals").path("billingTotal").asLong())
                 .isEqualTo(billingSum);
         org.assertj.core.api.Assertions.assertThat(data.path("totals").path("reflectedTotal").asLong())
                 .isEqualTo(reflectedSum);
+    }
+
+    /**
+     * 대표 숫자(승인일 합계)는 행의 승인일 사용액 합과 정확히 같고, 청구액과 섞이지 않는다.
+     * 명세서 이용기간에 걸쳐 있어도 승인일이 다른 달이면 이번 달 승인 합계에서 빠진다.
+     */
+    @Test
+    void approvalTotalIsTheSumOfCompanyApprovalAmountsExcludingOtherMonths() throws Exception {
+        rows.addAll(List.of(
+                row("h1", "2026-10-31", "현대가맹점", 80_000, "현대카드"),
+                // 이용기간(09-15~10-14) 안이지만 9월 승인 — 이번 달 대표 숫자에서는 빠진다.
+                row("h0", "2026-09-30", "현대가맹점", 999_000, "현대카드"),
+                row("s1", "2026-10-03", "삼성가맹점", 46_400, "삼성카드")));
+        statements.upsert(new CardStatementLedger.StatementRow(
+                7, "현대카드", "billing", "2026-10", "2026-09-15", "2026-10-14", 412_300));
+
+        String body = mvc.perform(get("/api/v1/assets/card-usage?month=2026-10")
+                        .header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        com.fasterxml.jackson.databind.JsonNode data =
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(body).path("data");
+        long approvalSum = 0;
+        for (com.fasterxml.jackson.databind.JsonNode c : data.path("companies")) {
+            approvalSum += c.path("approvalAmount").asLong();
+        }
+        // 80,000 + 46,400 — 9월 승인 999,000 은 빠진다.
+        org.assertj.core.api.Assertions.assertThat(data.path("totals").path("approvalTotal").asLong())
+                .isEqualTo(126_400)
+                .isEqualTo(approvalSum);
+        // 기존 호환 필드(청구액 중심 합계)는 그대로 유지된다.
+        org.assertj.core.api.Assertions.assertThat(data.path("totals").path("amount").asLong())
+                .isEqualTo(458_700);
+        org.assertj.core.api.Assertions.assertThat(data.path("totals").path("billingTotal").asLong())
+                .isEqualTo(412_300);
     }
 
     /** 리뷰 #3 — 명세서가 있는 카드사의 마지막 승인일은 이용기간 안에서만 고른다. */
