@@ -198,6 +198,41 @@ class CardUsageApiTest {
                 .isEqualTo(412_300);
     }
 
+    /** 수집 범위(coverage): 카드사·출처별 min/max·건수와 부분 수집 판정. */
+    @Test
+    void coverageReportsPerSourceRangesAndIsCompleteWhenItReachesTheStatementEnd() throws Exception {
+        rows.addAll(List.of(
+                row("h1", "2026-10-10", "현대가맹점", 30_000, "현대카드"),
+                row("h2", "2026-10-18", "현대가맹점", 20_000, "현대카드")));
+        statements.upsert(new CardStatementLedger.StatementRow(
+                10, "현대카드", "billing", "2026-10", "2026-10-02", "2026-10-20", 50_000, 2));
+
+        mvc.perform(get("/api/v1/assets/card-usage?month=2026-10").header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.companies[0].coverage.rowCount").value(2))
+                .andExpect(jsonPath("$.data.companies[0].coverage.from").value("2026-10-10"))
+                .andExpect(jsonPath("$.data.companies[0].coverage.to").value("2026-10-18"))
+                // 기간 끝(10-20)과 2일 차이 — 유예 3일 안이라 정상이다.
+                .andExpect(jsonPath("$.data.companies[0].coverage.partial").value(false))
+                .andExpect(jsonPath("$.data.companies[0].coverage.sources[0].source").value("csv"))
+                .andExpect(jsonPath("$.data.companies[0].coverage.sources[0].count").value(2))
+                .andExpect(jsonPath("$.data.companies[0].coverage.sources[0].from").value("2026-10-10"))
+                .andExpect(jsonPath("$.data.companies[0].coverage.sources[0].to").value("2026-10-18"));
+    }
+
+    @Test
+    void coverageIsPartialWhenRowsStopMoreThanGraceDaysBeforeStatementEnd() throws Exception {
+        rows.addAll(List.of(row("h1", "2026-10-10", "현대가맹점", 30_000, "현대카드")));
+        statements.upsert(new CardStatementLedger.StatementRow(
+                11, "현대카드", "billing", "2026-10", "2026-10-02", "2026-10-20", 50_000, 2));
+
+        mvc.perform(get("/api/v1/assets/card-usage?month=2026-10").header("Authorization", TOKEN))
+                .andExpect(status().isOk())
+                // 수집 끝 10-10, 기간 끝 10-20 — 10일 차이라 일부 수집이다.
+                .andExpect(jsonPath("$.data.companies[0].coverage.to").value("2026-10-10"))
+                .andExpect(jsonPath("$.data.companies[0].coverage.partial").value(true));
+    }
+
     /** 리뷰 #3 — 명세서가 있는 카드사의 마지막 승인일은 이용기간 안에서만 고른다. */
     @Test
     void lastApprovedAtForStatementCompanyStaysInsidePeriod() throws Exception {

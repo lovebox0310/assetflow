@@ -78,6 +78,16 @@ public interface CardImportLedger {
 
     Set<String> existingRowKeys();
 
+    /** 카드사·출처별 수집 범위. lastIngestedAt 은 마지막 적재 시각(ISO-8601, 모르면 null). */
+    record SourceCoverage(String source, int count, String from, String to, String lastIngestedAt) {}
+
+    /** 카드사별 수집 범위 — 화면의 "수집 N건 · M.DD까지 · 출처"가 쓰는 값. */
+    record Coverage(String cardCompany, int rowCount, String from, String to,
+                    String lastIngestedAt, List<SourceCoverage> sources) {}
+
+    /** 카드사·출처별 집계 1회(GROUP BY card_company, source) — 카드사 순서는 첫 등장 순. */
+    List<Coverage> coverage();
+
     /** 이미 있는 rowKey 는 건너뛴다(§29.6 중복 반영 금지). 새로 저장된 건수를 돌려준다. */
     int addAll(List<ImportedRow> incoming);
 

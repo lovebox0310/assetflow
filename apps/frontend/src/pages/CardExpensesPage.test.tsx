@@ -356,6 +356,54 @@ describe("CardExpensesPage (§58 카드내역 탭)", () => {
     expect(urls.filter((u) => u.includes("/card-imports/statements")).length).toBe(0);
   });
 
+  it("카드사 행에 수집 범위를 보여 주고, 기간을 못 덮으면 '일부 수집' 배지를 붙인다", async () => {
+    const company = statementCompany("현대카드", 412_300, {
+      reflected: 80_000, count: 2, start: "2026-10-02", end: "2026-10-20",
+    });
+    stubFetch((path) => {
+      if (path.includes("/card-imports/row-keys")) return apiResponse([]);
+      if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse({
+        ...usageWith([company]),
+        companies: [{
+          ...company,
+          coverage: {
+            rowCount: 2, from: "2026-10-10", to: "2026-10-16", lastIngestedAt: null,
+            partial: true,
+            sources: [{ source: "csv", count: 2, from: "2026-10-10", to: "2026-10-16", lastIngestedAt: null }],
+          },
+        }],
+      });
+      if (path.includes("/assets/card-imports")) return apiResponse([]);
+      return apiResponse({}, false, 500);
+    });
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: /카드사별 사용액/ });
+    // 데스크톱 열과 모바일 보조줄 모두 같은 문구를 쓴다.
+    expect(within(table).getAllByText("수집 2건 · 10.16까지 · CSV").length).toBeGreaterThan(0);
+    expect(screen.getByText("일부 수집")).toBeDefined();
+    expect(screen.getByText("일부 수집").getAttribute("title"))
+      .toBe("명세서 이용기간 끝보다 수집 범위가 3일 넘게 짧습니다");
+  });
+
+  it("구 응답(coverage 없음)에서는 기존 보조줄로 폴백하고 배지를 붙이지 않는다", async () => {
+    stubFetch((path) => {
+      if (path.includes("/card-imports/row-keys")) return apiResponse([]);
+      if (path.includes("/assets/card-imports/unclassified")) return apiResponse([]);
+      if (path.includes("/assets/card-usage")) return apiResponse(usageWith([
+        statementCompany("현대카드", 100_000, { start: "2026-10-02", end: "2026-11-03" }),
+      ]));
+      if (path.includes("/assets/card-imports")) return apiResponse([]);
+      return apiResponse({}, false, 500);
+    });
+    renderPage();
+
+    const table = await screen.findByRole("table", { name: /카드사별 사용액/ });
+    expect(within(table).getAllByText(/청구 100,000원 · 10.02~11.03/).length).toBeGreaterThan(0);
+    expect(screen.queryByText("일부 수집")).toBeNull();
+  });
+
   it("카드 명세서가 없으면 카드 금액 옆에 '추정' 배지를 붙인다 (이슈 #51)", async () => {
     stubFetch((path) => {
       if (path.includes("/card-imports/row-keys")) return apiResponse([]);

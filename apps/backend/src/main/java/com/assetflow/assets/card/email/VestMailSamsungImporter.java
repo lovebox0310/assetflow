@@ -227,7 +227,8 @@ public class VestMailSamsungImporter {
         if (extraction.totalAmount() > 0 && !usageMonth.isBlank()) {
             statementLedger.upsert(new CardStatementLedger.StatementRow(
                     0, cardCompanyLabel, extraction.kind(), usageMonth,
-                    extraction.periodStart(), extraction.periodEnd(), extraction.totalAmount()));
+                    extraction.periodStart(), extraction.periodEnd(), extraction.totalAmount(),
+                    extraction.rows().size()));
             return true;
         }
         return false;

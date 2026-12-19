@@ -146,6 +146,12 @@ const CARD_USAGE = {
     {
       cardCompany: "현대카드", source: "statement", amount: 412_300,
       approvalAmount: 80_000,
+      coverage: {
+        rowCount: 2, from: day(1), to: day(3), lastIngestedAt: `${day(3)}T09:00:00+09:00`,
+        // 기간 끝(THIS_MONTH-14)보다 11일 이르다 — "일부 수집" 배지가 붙는다.
+        partial: true,
+        sources: [{ source: "csv", count: 2, from: day(1), to: day(3), lastIngestedAt: `${day(3)}T09:00:00+09:00` }],
+      },
       statement: {
         id: 1, kind: "billing", usageMonth: THIS_MONTH,
         periodStart: `${LAST_MONTH}-15`, periodEnd: `${THIS_MONTH}-14`, totalAmount: 412_300,
@@ -156,6 +162,11 @@ const CARD_USAGE = {
     {
       cardCompany: "삼성카드", source: "approval", amount: 46_400,
       approvalAmount: 46_400, statement: null,
+      coverage: {
+        rowCount: 1, from: day(6), to: day(6), lastIngestedAt: `${day(6)}T09:00:00+09:00`,
+        partial: false,
+        sources: [{ source: "csv", count: 1, from: day(6), to: day(6), lastIngestedAt: `${day(6)}T09:00:00+09:00` }],
+      },
       reflectedCount: 0, reflectedGross: 0, pending: null,
       lastApprovedAt: day(6),
       recentStatement: {

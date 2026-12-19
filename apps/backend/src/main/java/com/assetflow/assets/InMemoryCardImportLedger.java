@@ -73,6 +73,49 @@ public class InMemoryCardImportLedger implements CardImportLedger {
         }
     }
 
+    @Override
+    public List<Coverage> coverage() {
+        synchronized (rows) {
+            Map<String, Map<String, List<ImportedRow>>> byCompany = new LinkedHashMap<>();
+            for (ImportedRow r : rows) {
+                String company = r.cardCompany() == null ? "" : r.cardCompany();
+                byCompany.computeIfAbsent(company, k -> new LinkedHashMap<>())
+                        .computeIfAbsent(CardImportLedger.normalizeSource(r.source()), k -> new ArrayList<>())
+                        .add(r);
+            }
+            List<Coverage> out = new ArrayList<>();
+            for (Map.Entry<String, Map<String, List<ImportedRow>>> companyEntry : byCompany.entrySet()) {
+                int count = 0;
+                String from = null;
+                String to = null;
+                List<SourceCoverage> sources = new ArrayList<>();
+                for (Map.Entry<String, List<ImportedRow>> sourceEntry : companyEntry.getValue().entrySet()) {
+                    List<ImportedRow> group = sourceEntry.getValue();
+                    String groupFrom = group.stream().map(ImportedRow::approvedAt).min(String::compareTo).orElse(null);
+                    String groupTo = group.stream().map(ImportedRow::approvedAt).max(String::compareTo).orElse(null);
+                    count += group.size();
+                    from = earliest(from, groupFrom);
+                    to = latest(to, groupTo);
+                    sources.add(new SourceCoverage(sourceEntry.getKey(), group.size(), groupFrom, groupTo, null));
+                }
+                out.add(new Coverage(companyEntry.getKey(), count, from, to, null, sources));
+            }
+            return out;
+        }
+    }
+
+    private static String earliest(String a, String b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return a.compareTo(b) <= 0 ? a : b;
+    }
+
+    private static String latest(String a, String b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return a.compareTo(b) >= 0 ? a : b;
+    }
+
     public Set<String> existingRowKeys() {
         synchronized (rows) {
             Set<String> keys = new HashSet<>();

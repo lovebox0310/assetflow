@@ -26,12 +26,13 @@ public class PostgresCardStatementLedger implements CardStatementLedger {
      */
     static final String UPSERT_SQL = """
             INSERT INTO card_statements
-                (user_id, card_company, kind, usage_month, period_start, period_end, total_amount)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (user_id, card_company, kind, usage_month, period_start, period_end, total_amount, row_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (user_id, card_company, period_start, period_end) DO UPDATE SET
                 kind = EXCLUDED.kind,
                 usage_month = EXCLUDED.usage_month,
                 total_amount = EXCLUDED.total_amount,
+                row_count = COALESCE(EXCLUDED.row_count, card_statements.row_count),
                 updated_at = now()
             WHERE card_statements.kind <> 'billing' OR EXCLUDED.kind = 'billing'
             """;
@@ -54,13 +55,14 @@ public class PostgresCardStatementLedger implements CardStatementLedger {
                 rs.getString("usage_month"),
                 rs.getDate("period_start").toLocalDate().toString(),
                 rs.getDate("period_end").toLocalDate().toString(),
-                rs.getLong("total_amount"));
+                rs.getLong("total_amount"),
+                rs.getObject("row_count", Integer.class));
     }
 
     @Override
     public List<StatementRow> inRange(String fromMonth, String toMonth) {
         return jdbc.query("""
-                SELECT id, card_company, kind, usage_month, period_start, period_end, total_amount
+                SELECT id, card_company, kind, usage_month, period_start, period_end, total_amount, row_count
                 FROM card_statements
                 WHERE user_id = ? AND usage_month BETWEEN ? AND ?
                 ORDER BY usage_month, card_company
@@ -70,7 +72,8 @@ public class PostgresCardStatementLedger implements CardStatementLedger {
     @Override
     public void upsert(StatementRow row) {
         int affected = jdbc.update(UPSERT_SQL, userId, row.cardCompany(), row.kind(), row.usageMonth(),
-                Date.valueOf(row.periodStart()), Date.valueOf(row.periodEnd()), row.totalAmount());
+                Date.valueOf(row.periodStart()), Date.valueOf(row.periodEnd()), row.totalAmount(),
+                row.rowCount());
         if (affected == 0) {
             // ON CONFLICT DO UPDATE 가 가드에 걸려 거부됐다 — 같은 기간의 청구서가 이미 있다.
             // 운영자가 "detail 요약도 저장됐다"고 오해하지 않도록 남긴다(카드사·기간만).

@@ -45,13 +45,18 @@ public class InMemoryCardStatementLedger implements CardStatementLedger {
                     if (BILLING.equals(current.kind()) && !BILLING.equals(row.kind())) {
                         return;
                     }
+                    // SQL 의 COALESCE(EXCLUDED.row_count, 기존) 와 같은 의미론 —
+                    // 모르는 값(null)이 이미 저장된 수를 지우지 않는다.
+                    Integer rowCount = row.rowCount() == null ? current.rowCount() : row.rowCount();
                     rows.set(i, new StatementRow(current.id(), row.cardCompany(), row.kind(),
-                            row.usageMonth(), row.periodStart(), row.periodEnd(), row.totalAmount()));
+                            row.usageMonth(), row.periodStart(), row.periodEnd(), row.totalAmount(),
+                            rowCount));
                     return;
                 }
             }
             rows.add(new StatementRow(nextId.getAndIncrement(), row.cardCompany(), row.kind(),
-                    row.usageMonth(), row.periodStart(), row.periodEnd(), row.totalAmount()));
+                    row.usageMonth(), row.periodStart(), row.periodEnd(), row.totalAmount(),
+                    row.rowCount()));
         }
     }
 }
